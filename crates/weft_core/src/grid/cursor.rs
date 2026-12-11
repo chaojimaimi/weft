@@ -20,6 +20,33 @@ impl Default for Cursor {
     }
 }
 
+impl Cursor {
+    /// v1.20.12 (round-0 R0-1): clamp into a grid of `rows × cols`.
+    ///
+    /// Saved-cursor slots hold absolute screen coordinates and outlive
+    /// resizes: neither `Grid::saved_cursor` (DECSC / `CSI s`) nor
+    /// `Terminal::saved_cursor` (DEC 1049) is re-based by any of the three
+    /// resize paths (the full reflow only tracks the *active* cursor). A
+    /// restore after a shrink therefore put the cursor outside the grid and
+    /// the next cell write panicked (`grid/editing.rs`,
+    /// `vt/actions_print.rs`) — the parse worker's `catch_unwind` turns that
+    /// into a dead pane session.
+    ///
+    /// Returns `true` when the column had to be clamped.
+    pub(crate) fn clamp_to_grid(&mut self, rows: usize, cols: usize) -> bool {
+        self.row = self.row.min(rows.saturating_sub(1));
+        let col_clamped = self.col > cols.saturating_sub(1);
+        self.col = self.col.min(cols.saturating_sub(1));
+        // Deferred wrap (DECAWM) is a column-boundary state — only
+        // meaningful on the column it was saved at. A row-only clamp keeps
+        // it; a column clamp invalidates it.
+        if col_clamped {
+            self.wrap_pending = false;
+        }
+        col_clamped
+    }
+}
+
 /// Cursor style (DECSCUSR).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CursorStyle {
@@ -158,6 +185,9 @@ impl Grid {
     pub fn restore_cursor(&mut self) {
         if let Some(saved) = &self.saved_cursor {
             self.cursor = saved.clone();
+            // v1.20.12 (round-0 R0-1): the slot is not re-based on resize —
+            // bound the restored position at use.
+            self.cursor.clamp_to_grid(self.num_rows, self.num_cols);
         }
     }
 

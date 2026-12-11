@@ -645,3 +645,9 @@ mod occ_property_tests;
 // and the D4 full-domain width sweep.
 #[cfg(test)]
 mod wide_fastpath_tests;
+
+// v1.20.12 (round-0 R0-1): saved-cursor restore clamping — the DECSC/DECRC
+// (`CSI s`/`CSI u`) and DEC 1049 leave-after-shrink panic regressions live
+// in their own file instead of the 6600-line tests.rs (line-budget red line).
+#[cfg(test)]
+mod saved_cursor_tests;

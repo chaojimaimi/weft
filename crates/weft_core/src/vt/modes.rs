@@ -41,7 +41,11 @@ impl Terminal {
         } else {
             std::mem::swap(&mut self.grid, &mut self.alt_grid);
             if save_cursor_and_clear {
-                if let Some(c) = self.saved_cursor.take() {
+                if let Some(mut c) = self.saved_cursor.take() {
+                    // v1.20.12 (round-0 R0-1): the primary grid may have been
+                    // resized while the alternate screen was active — bound
+                    // the saved position to the grid it lands on.
+                    c.clamp_to_grid(self.grid.num_rows, self.grid.num_cols);
                     self.grid.cursor = c;
                 }
             }

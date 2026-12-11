@@ -714,3 +714,118 @@ fn search_rows_snapshot_row_spanning_multiple_chunks() {
     assert_eq!(rows[2].start, 2 + 2);
     assert_eq!(rows[2].cell_bytes, long_text.len());
 }
+
+// ── v1.20.12 (round-0 R0-8): read-back width ────────────────────────────
+
+/// Writes `text` into the first `text.len()` cells of a fresh row (the
+/// `row_of` pattern: direct cell writes bypass the production funnels).
+fn row_with_prefix(text: &str, columns: usize) -> Row {
+    let mut row = Row::new(columns);
+    for (col, ch) in text.chars().enumerate() {
+        row.cells[col].character = ch;
+    }
+    // v1.15.3 P1a: direct cell writes bypass the production funnels.
+    row.recompute_full();
+    row
+}
+
+#[test]
+fn get_materializes_row_wider_than_columns_at_its_own_width() {
+    // A row encoded after a widening `resize_dims` can carry more cells than
+    // the storage's `columns` still name. `get` must materialize it at the
+    // row's own width instead of silently dropping the tail.
+    let mut storage = FlatStorage::new(4, 10);
+    let row = row_with_prefix("ABCDEF", 6);
+    assert_eq!(row.occ, 6, "fixture: six written cells");
+    storage.push(&row);
+
+    let flat = storage.get(0).expect("row must exist");
+    assert_eq!(
+        flat.cells.len(),
+        6,
+        "row wider than `columns` materializes at its own width"
+    );
+    assert_eq!(
+        flat.cells[5].character, 'F',
+        "the last cell past `columns` must survive read-back"
+    );
+    assert_eq!(flat.occ, 6, "occupancy covers all six written cells");
+}
+
+#[test]
+fn get_keeps_row_within_columns_at_columns_width() {
+    // Rows at or under `columns` are unchanged: still exactly `columns`
+    // wide (T2's no-grow rule — no grow-only padding).
+    let mut storage = FlatStorage::new(8, 10);
+    let row = row_with_prefix("abc", 8);
+    storage.push(&row);
+
+    let flat = storage.get(0).expect("row must exist");
+    assert_eq!(
+        flat.cells.len(),
+        8,
+        "a row within `columns` keeps materializing at `columns` width"
+    );
+}
+
+#[test]
+fn get_keeps_wide_glyph_straddling_the_wrap_width_whole() {
+    // A wide glyph whose spacer half lands past `columns` used to be dropped
+    // whole by the old `col + cell_width > columns` guard. The row's own
+    // grapheme width (6) must win so both halves materialize.
+    let mut storage = FlatStorage::new(5, 10);
+    // Wide lead at col 4 + its spacer at col 5 (the shape the VT print path
+    // produces: `CellWidth::Full` lead + `WIDE_SPACER`), built as cell
+    // struct literals like `push_rows_with_color_and_multibyte_chars`.
+    let row = Row {
+        cells: vec![
+            Cell {
+                character: 'A',
+                ..Default::default()
+            },
+            Cell {
+                character: 'B',
+                ..Default::default()
+            },
+            Cell {
+                character: 'C',
+                ..Default::default()
+            },
+            Cell {
+                character: 'D',
+                ..Default::default()
+            },
+            Cell {
+                character: '中',
+                width: CellWidth::Full,
+                ..Default::default()
+            },
+            Cell {
+                flags: CellFlags::WIDE_SPACER,
+                ..Default::default()
+            },
+        ],
+        dirty_occ: 0,
+        // Exact occupancy: lead + spacer occupy six cells.
+        occ: 6,
+        wrapped: false,
+        extras: Default::default(),
+    };
+    storage.push(&row);
+
+    let flat = storage.get(0).expect("row must exist");
+    assert_eq!(
+        flat.cells.len(),
+        6,
+        "straddling wide glyph forces the row's own width (6 > columns 5)"
+    );
+    assert_eq!(
+        flat.cells[4].character, '中',
+        "wide lead survives read-back"
+    );
+    assert_eq!(flat.cells[4].width, CellWidth::Full, "lead keeps its width");
+    assert!(
+        flat.cells[5].flags.contains(CellFlags::WIDE_SPACER),
+        "spacer half is rebuilt instead of dropped"
+    );
+}

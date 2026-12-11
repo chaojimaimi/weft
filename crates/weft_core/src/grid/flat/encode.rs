@@ -24,7 +24,16 @@ impl FlatStorage {
         let range = self.index.content_range_for_row(index)?;
         let entry = self.index.get_entry(index)?;
 
-        let mut row = Row::new(self.columns);
+        // v1.20.12 (round-0 R0-8): a row can be wider than `columns`. Rows
+        // encoded after a dimension-only widening (`Grid::resize_dims`) carry
+        // up to the new `num_cols` cells while `columns` still names the
+        // width the existing index wraps at. Materialize at the row's own
+        // width: the old `Row::new(self.columns)` plus the "ran past the row
+        // width" break below dropped every cell past `columns`, so history
+        // read back truncated at the OLD width. Rows within `columns` are
+        // unchanged (still exactly `columns` wide — T2's no-grow rule).
+        let row_width = self.index.grapheme_cell_width(index)?.max(self.columns);
+        let mut row = Row::new(row_width);
         let start = range.start;
         let mut current = start;
 
@@ -55,7 +64,7 @@ impl FlatStorage {
                 continue;
             }
 
-            if col + cell_width > self.columns {
+            if col + cell_width > row.cells.len() {
                 tracing::warn!(
                     row = index,
                     col,

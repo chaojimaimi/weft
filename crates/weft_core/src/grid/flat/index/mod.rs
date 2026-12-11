@@ -260,6 +260,14 @@ impl Index {
         Some(runs)
     }
 
+    /// v1.20.12 (round-0 R0-8): total cells the row's graphemes occupy —
+    /// the width [`FlatStorage::get`] must materialize it at. Zero-width
+    /// graphemes (the row terminator) contribute nothing.
+    pub(crate) fn grapheme_cell_width(&self, row_idx: usize) -> Option<usize> {
+        let runs = self.grapheme_runs_for_row(row_idx)?;
+        Some(runs.iter().map(GraphemeRun::cols).sum())
+    }
+
     /// Per-grapheme sizing for one row (None when out of bounds).
     pub(crate) fn grapheme_infos_for_row(
         &self,

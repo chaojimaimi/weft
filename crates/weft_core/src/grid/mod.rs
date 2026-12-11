@@ -34,6 +34,12 @@ use std::sync::Arc;
 
 #[cfg(test)]
 mod region_tests;
+
+// v1.20.12 (round-0 R0-8): widening-resize history read-back tests in their
+// own file — grid/tests.rs is where the two T2 regression guards live and
+// must stay untouched.
+#[cfg(test)]
+mod resize_dims_tests;
 #[cfg(test)]
 mod snapshot_cursor_tests;
 #[cfg(test)]
