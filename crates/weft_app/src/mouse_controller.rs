@@ -194,7 +194,7 @@ impl App {
         };
         if report_to_pty {
             if let Some(tab) = release_tab {
-                self.send_mouse_event_to_session(tab, btn, MouseAction::Release, pos);
+                self.send_mouse_event_to_session(tab, Some(btn), MouseAction::Release, pos);
             }
         }
     }
@@ -445,7 +445,7 @@ impl App {
         // PTY mouse reporting always speaks grid coordinates.
         if in_terminal_content {
             let pos = self.pixel_to_grid(x, y);
-            self.send_mouse_event(MouseButton::Left, MouseAction::Move, pos);
+            self.send_mouse_hover_or_drag(pos);
         }
     }
 

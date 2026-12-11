@@ -50,7 +50,7 @@ impl App {
             let Some(session_id) = self.sessions.active().map(|tab| tab.session_id) else {
                 return;
             };
-            let pty_press_sent = self.send_mouse_event_to_session(tab, button, action, pos);
+            let pty_press_sent = self.send_mouse_event_to_session(tab, Some(button), action, pos);
             self.interaction.modal_mouse_capture.capture_terminal_press(
                 physical_button,
                 session_id,
@@ -58,13 +58,34 @@ impl App {
             );
             return;
         }
-        self.send_mouse_event_to_session(tab, button, action, pos);
+        self.send_mouse_event_to_session(tab, Some(button), action, pos);
+    }
+
+    /// v1.20.12 (round-0 R0-4): pointer motion from the generic move path,
+    /// where no physical button is known. An active terminal-owned gesture
+    /// keeps reporting its drag with the owner's button (`send_mouse_event`
+    /// resolves it); a local drag stays silent (same function returns early).
+    /// With no gesture owner this is a HOVER and is reported button-less —
+    /// the old call passed `MouseButton::Left`, so hover went out as a
+    /// left-button drag (code 32 instead of 35).
+    pub(super) fn send_mouse_hover_or_drag(&mut self, pos: GridPos) {
+        if self
+            .interaction
+            .modal_mouse_capture
+            .terminal_move_owner()
+            .is_some()
+        {
+            self.send_mouse_event(MouseButton::Left, MouseAction::Move, pos);
+            return;
+        }
+        let tab = self.sessions.active_idx();
+        self.send_mouse_event_to_session(tab, None, MouseAction::Move, pos);
     }
 
     pub(super) fn send_mouse_event_to_session(
         &mut self,
         tab: usize,
-        button: MouseButton,
+        button: Option<MouseButton>,
         action: MouseAction,
         pos: GridPos,
     ) -> bool {
@@ -106,9 +127,16 @@ impl App {
         if self.interaction.mods.state().control_key() {
             m |= Modifiers::CONTROL;
         }
-        let bytes = session
-            .input_handler
-            .encode_mouse(button, action, pos.col, pos.row, m);
+        let bytes = match button {
+            Some(button) => session
+                .input_handler
+                .encode_mouse(button, action, pos.col, pos.row, m),
+            // v1.20.12 (round-0 R0-4): button-less motion = hover.
+            None if action == MouseAction::Move => session
+                .input_handler
+                .encode_mouse_hover(pos.col, pos.row, m),
+            None => return false,
+        };
         if let Some(bytes) = bytes {
             return self
                 .sessions

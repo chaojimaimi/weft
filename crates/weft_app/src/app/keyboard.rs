@@ -203,7 +203,7 @@ impl crate::App {
                 OverlayInputOwner::Settings => self.handle_settings_key(key, m, text),
                 OverlayInputOwner::Find => self.handle_find_key(key, m, text),
                 OverlayInputOwner::ContextMenu => self.handle_context_menu_key(key, m),
-                OverlayInputOwner::PanelSearch => self.handle_panel_key(key, m),
+                OverlayInputOwner::PanelSearch => self.handle_panel_key(key, m, text),
             };
             if overlay_consumed {
                 return;
@@ -354,7 +354,12 @@ impl crate::App {
     /// Handle a key while the panel search box is focused. Returns true if
     /// consumed (search typing / arrow nav / expand / unfocus). Modifier
     /// chords fall through (returns false) so keybindings still work.
-    pub(crate) fn handle_panel_key(&mut self, key: KeyCode, mods: Modifiers) -> bool {
+    pub(crate) fn handle_panel_key(
+        &mut self,
+        key: KeyCode,
+        mods: Modifiers,
+        text: Option<&str>,
+    ) -> bool {
         // Let cmd/ctrl/alt chords pass through to keybindings / PTY.
         if mods.intersects(Modifiers::SUPER | Modifiers::CONTROL | Modifiers::ALT) {
             return false;
@@ -402,8 +407,12 @@ impl crate::App {
                 self.send_panel_selection_to_input();
                 true
             }
-            KeyCode::Char(c) if !c.is_control() => {
-                self.panel.query.push(c);
+            _ => {
+                // v1.20.12 (round-0 R0-5): layout text, not the physical key.
+                let Some(typed) = panel_search_text(key, mods, text) else {
+                    return false;
+                };
+                self.panel.query.push_str(&typed);
                 // v1.13.18 P3 (评审 P2c): same re-anchor as Backspace — the
                 // filtered list restarts at its newest row.
                 self.panel.selection = 0;
@@ -413,7 +422,6 @@ impl crate::App {
                 self.request_redraw();
                 true
             }
-            _ => false,
         }
     }
 
@@ -600,3 +608,46 @@ impl crate::App {
         ne.cursor = insert_pos + text.len();
     }
 }
+
+/// v1.20.12 (round-0 R0-5): the text a key event contributes to the
+/// history-panel search box, or `None` when it is not text input.
+///
+/// `key` is the PHYSICAL key code (QWERTY position; `Char` is always
+/// lowercase) while `text` is winit's layout- and Shift-resolved
+/// character. The old handler pushed the physical char, so Shift+A typed
+/// `a` and non-QWERTY layouts typed QWERTY letters. Mirrors the
+/// `handle_find_key` catch-all arm, with one extra guard — see the
+/// fallback below.
+pub(crate) fn panel_search_text(
+    key: KeyCode,
+    mods: Modifiers,
+    text: Option<&str>,
+) -> Option<String> {
+    if mods.intersects(Modifiers::SUPER | Modifiers::CONTROL | Modifiers::ALT) {
+        return None;
+    }
+    if let KeyCode::Char(c) = key {
+        let resolved =
+            crate::app::helpers::resolve_text_char(text, c, mods.contains(Modifiers::SHIFT));
+        if !resolved.is_control() {
+            return Some(resolved.to_string());
+        }
+    }
+    // Non-`Char` keys can still carry text — keypad digits arrive as
+    // `Numpad('5')` with `text` populated (event_replay::map_winit_key) and
+    // used to fall through to the PTY while the search box had focus.
+    // The control-char filter is load-bearing and stricter than the Find
+    // text arm: the panel has no Tab pre-handler, so without it Tab would
+    // type "\t" into the search box instead of falling through.
+    let typed = text?;
+    (!typed.is_empty() && !typed.chars().any(char::is_control)).then(|| typed.to_string())
+}
+
+// Tests live in a sibling module so test lines stay out of this file's
+// production budget (paint/primitives.rs precedent — `#[path]` is required
+// because `keyboard.rs` is not a directory module). Note that a
+// `*_tests.rs` name is NOT in the gate's test exemption (`*/tests.rs`,
+// `*/tests/*.rs`): the file is line-checked like any other file.
+#[cfg(test)]
+#[path = "keyboard_tests.rs"]
+mod keyboard_tests;
