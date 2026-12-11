@@ -581,10 +581,13 @@ fn find_in_grid_and_flat_snapshot_agree_on_scrollback() {
             );
         }
     }
-    // Regex mode on the same corpus, including mixed-case patterns — the
-    // two paths fold case identically for ASCII (both fold when
-    // !case_sensitive) but diverge for non-ASCII, a documented pre-existing
-    // split (see `find_in_snapshot_range`).
+    // Regex mode on the same corpus, including mixed-case patterns —
+    // v1.20.12 (round-0 R0-3): the compiled pattern carries the case mode
+    // and both paths match the ORIGINAL stream, so they agree for non-ASCII
+    // too. The substring path still folds per path (Unicode vs ASCII), the
+    // documented pre-existing split (see `find_in_snapshot_range`). Trailing
+    // blank padding can still differ in width between the two streams after
+    // a narrowing resize_dims (pre-existing).
     for pattern in [
         "d[^ ]*c", "[a-z]+", "中|e", "^tail", "DOC", "Doc|tail", "[A-Z]",
     ] {
@@ -630,4 +633,137 @@ fn find_snapshot_history_row_straddling_chunk_boundary() {
             len: 6
         }]
     );
+}
+
+// ── v1.20.12 (round-0 R0-3): regex × ignore-case ────────────────────────
+
+/// The two-line probe corpus of the audit (`find-regex-icase`): an ASCII
+/// grid with mixed-case words on both rows.
+fn regex_icase_grid() -> Grid {
+    let mut g = Grid::new(2, 30);
+    write(&mut g, 0, 0, "error: something failed");
+    write(&mut g, 1, 0, "Warning: disk full");
+    g
+}
+
+#[test]
+fn find_in_blocks_regex_ignore_case_matches_uppercase_query() {
+    let blocks = [make_block(1, "error: x", "out")];
+    let m = find_in_blocks(blocks.iter(), "Error", false, true).expect("pattern must compile");
+    assert_eq!(m.len(), 1, "ignore-case regex `Error` must hit `error: x`");
+    assert!(m[0].is_command, "the hit is on the command line");
+    assert_eq!(m[0].col, 0, "hit starts at the line's first char");
+    assert_eq!(m[0].len, 5, "`Error` matches `error` = 5 chars");
+}
+
+#[test]
+fn find_in_flight_regex_ignore_case_matches_uppercase_query() {
+    use crate::blocks::InFlightBlock;
+    let live = InFlightBlock {
+        command: "error: x",
+        cwd: None,
+        output: "out",
+        styled_output: None,
+        version: 0,
+        screen_origin: false,
+        min_write_offset: InFlightBlock::detached_watermark(),
+        started_at: std::time::SystemTime::now(),
+    };
+    let m = find_in_flight(&live, "Error", false, true).expect("pattern must compile");
+    assert_eq!(
+        m.len(),
+        1,
+        "ignore-case regex `Error` must hit the in-flight `error: x`"
+    );
+    assert_eq!(m[0].col, 0, "hit starts at the line's first char");
+    assert_eq!(m[0].len, 5, "`Error` matches `error` = 5 chars");
+}
+
+#[test]
+fn find_in_grid_regex_ignore_case_matches_uppercase_query() {
+    let g = regex_icase_grid();
+    let m = find_in_grid(&g, "Error", false, true);
+    assert_eq!(m.len(), 1, "ignore-case `Error` must hit `error:` on row 0");
+    let m = find_in_grid(&g, "ERROR|Warning", false, true);
+    assert_eq!(m.len(), 2, "alternation must hit both rows");
+    let m = find_in_grid(&g, "[A-Z][a-z]+", false, true);
+    assert_eq!(
+        m.len(),
+        6,
+        "ignore-case `[A-Z][a-z]+` must hit all 6 words (probe baseline)"
+    );
+}
+
+#[test]
+fn find_in_grid_regex_case_sensitive_is_unchanged() {
+    let g = regex_icase_grid();
+    let m = find_in_grid(&g, "Error", true, true);
+    assert_eq!(
+        m.len(),
+        0,
+        "case-sensitive `Error` must not hit the lowercase `error:` (unchanged)"
+    );
+    let m = find_in_grid(&g, "Warning", true, true);
+    assert_eq!(
+        m.len(),
+        1,
+        "case-sensitive `Warning` still hits exactly once"
+    );
+}
+
+#[test]
+fn find_regex_inline_flags_override_the_case_toggle() {
+    let g = regex_icase_grid();
+    let m = find_in_grid(&g, "(?-i)Error", false, true);
+    assert_eq!(
+        m.len(),
+        0,
+        "an inline (?-i) must re-enable case sensitivity inside an ignore-case query"
+    );
+    let m = find_in_grid(&g, "(?i)ERROR", true, true);
+    assert_eq!(
+        m.len(),
+        1,
+        "an inline (?i) must enable ignoring case inside a case-sensitive query"
+    );
+}
+
+#[test]
+fn find_regex_col_is_in_the_original_line_char_space() {
+    let g = regex_icase_grid();
+    let m = find_in_grid(&g, "Failed", false, true);
+    assert_eq!(m.len(), 1, "ignore-case `Failed` must hit `failed`");
+    assert_eq!(m[0].row, 0);
+    // `error:` = 0..6, space = 6, `something` = 7..16, space = 16 → the `f`
+    // of `failed` sits at char/cell 17 of the ORIGINAL line (the old folded
+    // stream could not move it — but a Unicode-expanding fold would have).
+    assert_eq!(
+        m[0].col, 17,
+        "col must be an offset into the original line's char space"
+    );
+    assert_eq!(m[0].len, 6);
+}
+
+#[test]
+fn find_in_snapshot_regex_ignore_case_matches_grid() {
+    // Same corpus, pushed into scrollback so BOTH paths search the flat
+    // region: the differential pins row/col/len equality under the new
+    // compile-time case mode.
+    let mut g = Grid::with_scrollback(2, 30, 10);
+    g.scrollback.push(&make_row(30, "error: something failed"));
+    g.scrollback.push(&make_row(30, "Warning: disk full"));
+    let snapshot = g.find_snapshot();
+    for pattern in ["Error", "ERROR|Warning"] {
+        let direct = find_in_grid(&g, pattern, false, true);
+        let via_snapshot =
+            find_in_snapshot(&snapshot, pattern, false, true).expect("pattern must compile");
+        assert!(
+            !direct.is_empty(),
+            "ignore-case regex {pattern:?} must hit the mixed-case corpus"
+        );
+        assert_eq!(
+            direct, via_snapshot,
+            "snapshot matches must equal grid matches for {pattern:?}"
+        );
+    }
 }

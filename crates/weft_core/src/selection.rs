@@ -5,6 +5,8 @@ use std::cmp::Ordering;
 
 #[cfg(test)]
 mod anchor_tests;
+#[cfg(test)]
+mod copy_tests;
 
 /// A point in the grid (row, col), 0-based.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,7 +113,10 @@ impl Selection {
 
                     result.push_str(&row_cells_text(grid, row, col_start, col_end, true));
 
-                    if row < br.row && row < grid.num_rows && !grid.viewport[row].wrapped {
+                    // v1.20.12 (round-0 R0-2): the wrap flag must come from the
+                    // same scroll-aware row as the text (`displayed_row_wrapped`),
+                    // not from the live viewport row at the same index.
+                    if row < br.row && row < grid.num_rows && !grid.displayed_row_wrapped(row) {
                         result.push('\n');
                     }
                 }

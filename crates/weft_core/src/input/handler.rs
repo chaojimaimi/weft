@@ -112,6 +112,10 @@ impl InputHandler {
     /// SGR format to an app that enabled only 1000 left the bytes
     /// un-parseable → leftover leaked as visible text (vim `~@k`) and put
     /// the app into a broken state where subsequent keys stopped working.
+    ///
+    /// v1.20.12 (round-0 R0-4): the format-dependent serialization tail now
+    /// lives in `encode_mouse_report`; button-less motion (hover) is encoded
+    /// by `encode_mouse_hover`.
     pub fn encode_mouse(
         &self,
         button: MouseButton,
@@ -131,40 +135,54 @@ impl InputHandler {
         };
         let pb = self.encode_mouse_button(btn_code, action, mods);
 
+        // Motion is only reported in ButtonEvent/AnyEvent modes (SGR and
+        // legacy alike).
+        if action == MouseAction::Move
+            && !matches!(
+                self.mouse_protocol,
+                MouseProtocol::ButtonEvent | MouseProtocol::AnyEvent
+            )
+        {
+            return None;
+        }
+
+        self.encode_mouse_report(pb, action == MouseAction::Release, col, row)
+    }
+
+    /// v1.20.12 (round-0 R0-4): encode button-less motion — the pointer
+    /// moved with NO button held. Button code 3 = "none"; `| 32` = motion
+    /// (`pb = 35`). Only `AnyEvent` (DECSET 1003) asks for these reports;
+    /// `ButtonEvent` (1002) is drag-only, so hover is silent there.
+    pub fn encode_mouse_hover(&self, col: usize, row: usize, mods: Modifiers) -> Option<Vec<u8>> {
+        if self.mouse_protocol != MouseProtocol::AnyEvent {
+            return None;
+        }
+        let pb = self.encode_mouse_button(3, MouseAction::Move, mods);
+        self.encode_mouse_report(pb, false, col, row)
+    }
+
+    /// Serialize one mouse report with an already-composed button code.
+    /// SGR: `CSI <pb;px;py` + `M` (press/motion) or `m` (release). Legacy:
+    /// `CSI M` + 3 bytes each +32 — no release event, and coordinates past
+    /// 223 cannot be encoded (dropped rather than sent corrupt).
+    fn encode_mouse_report(
+        &self,
+        pb: u32,
+        release: bool,
+        col: usize,
+        row: usize,
+    ) -> Option<Vec<u8>> {
         let px = col + self.mouse_coord_base as usize;
         let py = row + self.mouse_coord_base as usize;
-
         if self.sgr_mouse {
-            // SGR-1006: press/move → 'M', release → 'm'. Motion is only
-            // sent in ButtonEvent/AnyEvent modes.
-            let suffix = match action {
-                MouseAction::Press => 'M',
-                MouseAction::Release => 'm',
-                MouseAction::Move => match self.mouse_protocol {
-                    MouseProtocol::ButtonEvent | MouseProtocol::AnyEvent => 'M',
-                    _ => return None,
-                },
-            };
+            let suffix = if release { 'm' } else { 'M' };
             let mut buf = Vec::with_capacity(16);
             let _ = write!(buf, "\x1b[<{pb};{px};{py}{suffix}");
             Some(buf)
         } else {
-            // Legacy X10/normal: CSI M then 3 chars (button, x, y) each +32.
-            // No release event in legacy mode (release arrives as button 3).
-            if action == MouseAction::Release {
+            if release {
                 return None;
             }
-            // Motion only in ButtonEvent/AnyEvent.
-            if action == MouseAction::Move
-                && !matches!(
-                    self.mouse_protocol,
-                    MouseProtocol::ButtonEvent | MouseProtocol::AnyEvent
-                )
-            {
-                return None;
-            }
-            // Coordinates > 223 (255-32) can't be encoded in legacy mode —
-            // drop rather than send a corrupt report.
             if px > 223 || py > 223 {
                 return None;
             }

@@ -46,6 +46,21 @@ pub struct FindMatch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegexError(pub String);
 
+/// v1.20.12 (round-0 R0-3): compile a Find query with the case toggle
+/// applied at the regex layer. Callers match the ORIGINAL text — folding
+/// the haystack while compiling the pattern case-sensitively made every
+/// pattern containing an uppercase letter miss. Inline flags in the
+/// pattern (`(?i)` / `(?-i)`) override the default, as the regex crate
+/// defines.
+pub(super) fn compile_query_regex(
+    query: &str,
+    case_sensitive: bool,
+) -> Result<regex::Regex, regex::Error> {
+    regex::RegexBuilder::new(query)
+        .case_insensitive(!case_sensitive)
+        .build()
+}
+
 /// Lightweight, send-able snapshot of grid content for background-thread
 /// search (v0.9 U-P1).
 ///
@@ -354,7 +369,7 @@ pub fn find_in_grid(
     }
     // Compile regex once if requested.
     let re = if is_regex {
-        match regex::Regex::new(query) {
+        match compile_query_regex(query, case_sensitive) {
             Ok(re) => Some(re),
             Err(_) => return Vec::new(),
         }
@@ -421,7 +436,10 @@ pub fn find_in_grid(
             // fall inside a multi-scalar cluster token can be correctly mapped.
             // Previously byte_pos jumped by token length and could skip past
             // start_byte, producing col=0/len=0 bogus matches.
-            let (line_chars, char_to_cell) = expand_tokens(&tokens, case_sensitive);
+            // v1.20.12 (round-0 R0-3): the compiled pattern carries the case
+            // mode — expand the ORIGINAL stream (folding it here made an
+            // uppercase pattern miss).
+            let (line_chars, char_to_cell) = expand_tokens(&tokens, true);
             let line_str: String = line_chars.iter().collect();
             for m in re.find_iter(&line_str) {
                 let start_byte = m.start();
@@ -501,10 +519,11 @@ pub fn find_in_grid(
 /// result are absolute (the caller adds nothing). `find_in_snapshot` is the
 /// whole-range convenience wrapper.
 ///
-/// `case_sensitive` / `is_regex` semantics match `find_in_grid` for ASCII;
-/// folding is ASCII-only here while `find_in_grid` folds with Unicode
-/// `to_lowercase` — non-ASCII caseful queries diverge between the two paths
-/// (documented pre-existing split, see the folding note below). Returns
+/// `case_sensitive` / `is_regex` semantics match `find_in_grid` for ASCII
+/// (substring path: folding is ASCII-only here while `find_in_grid` folds
+/// with Unicode `to_lowercase` — a documented pre-existing split, see the
+/// folding note below). In regex mode both paths match the ORIGINAL stream
+/// (v1.20.12): the compiled pattern carries the case toggle. Returns
 /// `RegexError` via `Result` when `is_regex` is true and the query fails to
 /// compile — the App layer surfaces "invalid regex" in the FindUI.
 pub fn find_in_snapshot_range(
@@ -519,7 +538,7 @@ pub fn find_in_snapshot_range(
         return Ok(Vec::new());
     }
     let re = if is_regex {
-        match regex::Regex::new(query) {
+        match compile_query_regex(query, case_sensitive) {
             Ok(re) => Some(re),
             Err(e) => return Err(RegexError(e.to_string())),
         }
@@ -527,16 +546,14 @@ pub fn find_in_snapshot_range(
         None
     };
 
-    // Case folding is ASCII-only and applies to BOTH the substring and the
-    // regex path — the historical FindSnapshot口径 (the cell-walk path folded
-    // per char with `to_ascii_lowercase` too). Note the deliberate divergence
+    // v1.20.12 (round-0 R0-3): the case mode lives per path. The SUBSTRING
+    // path keeps the historical FindSnapshot口径 — ASCII-only folding of
+    // needle and stream (`to_ascii_lowercase`), the deliberate divergence
     // from `find_in_grid`, which folds needle and tokens with Unicode
     // `to_lowercase` (T3 review P3-1): non-ASCII caseful queries behave
     // differently between the sync and async paths, exactly as they did
-    // before T3. (The T3 rework initially skipped folding for regex mode —
-    // caught by the review round as an `HELLO`/`hello` regression and
-    // restored here; the differential test carries uppercase fixtures as the
-    // tripwire.)
+    // before T3. The REGEX path folds nothing: the compiled pattern carries
+    // the case toggle and matches the original stream.
     let needle: String = if case_sensitive {
         query.to_string()
     } else {
@@ -559,13 +576,10 @@ pub fn find_in_snapshot_range(
         if line_chars.is_empty() {
             continue;
         }
-        if !case_sensitive {
-            for c in line_chars.iter_mut() {
-                *c = c.to_ascii_lowercase();
-            }
-        }
-
         if let Some(re) = &re {
+            // v1.20.12 (round-0 R0-3): the compiled pattern carries the case
+            // mode — match the ORIGINAL stream (folding it here made an
+            // uppercase pattern miss).
             let line_str: String = line_chars.iter().collect();
             for m in re.find_iter(&line_str) {
                 // Map byte offsets back to char indices, then to (col, width).
@@ -593,6 +607,11 @@ pub fn find_in_snapshot_range(
                 }
             }
         } else {
+            if !case_sensitive {
+                for c in line_chars.iter_mut() {
+                    *c = c.to_ascii_lowercase();
+                }
+            }
             let mut i = 0;
             while i + needle_chars.len() <= line_chars.len() {
                 let matches_here = line_chars[i..i + needle_chars.len()]

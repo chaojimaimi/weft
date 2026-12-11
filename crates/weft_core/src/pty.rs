@@ -258,8 +258,17 @@ impl Pty {
                         env_cstrings.iter().map(|c| c.as_c_str()).collect();
                     let _ = unistd::execve(prog, &argv, &envp);
                 }
-                // exec only returns on error — exit child immediately.
-                std::process::exit(127);
+                // exec only returns on error — terminate the child at once.
+                // v1.20.12 (round-0 R0-7): `_exit`, not `std::process::exit`:
+                // this is a single-threaded copy of a multi-threaded GUI
+                // process; `exit(3)` would run libc atexit handlers and flush
+                // stdio buffers inherited from the parent. 127 stays the
+                // "command not executable" convention.
+                // SAFETY: `_exit` is async-signal-safe and never returns; no
+                // memory is touched after this point.
+                unsafe {
+                    nix::libc::_exit(127);
+                }
             }
             ForkptyResult::Parent { child, master } => {
                 // v1.11.2 X2: bounded channel — the read loop's `send().await`

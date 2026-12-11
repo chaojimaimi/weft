@@ -484,6 +484,111 @@ mod tests {
         assert_eq!(h.mouse_protocol, MouseProtocol::Off);
     }
 
+    // ── v1.20.12 (round-0 R0-4): hover (button-less motion) ───────
+
+    #[test]
+    fn mouse_hover_sgr_any_event() {
+        let mut h = handler();
+        h.mouse_protocol = MouseProtocol::AnyEvent;
+        h.sgr_mouse = true;
+        let bytes = h.encode_mouse_hover(5, 10, Modifiers::empty());
+        assert_eq!(
+            bytes.as_deref(),
+            Some(b"\x1b[<35;6;11M".as_slice()),
+            "hover in AnyEvent+SGR must encode as button-less motion (pb=35, 1-based coords)"
+        );
+    }
+
+    #[test]
+    fn mouse_hover_button_event_is_silent() {
+        // ButtonEvent (1002) is drag-only by definition — no hover reports.
+        let mut h = handler();
+        h.mouse_protocol = MouseProtocol::ButtonEvent;
+        h.sgr_mouse = true;
+        assert!(
+            h.encode_mouse_hover(5, 10, Modifiers::empty()).is_none(),
+            "hover must be silent in ButtonEvent mode"
+        );
+    }
+
+    #[test]
+    fn mouse_hover_normal_and_off_are_silent() {
+        let mut h = handler();
+        h.mouse_protocol = MouseProtocol::Normal;
+        assert!(
+            h.encode_mouse_hover(5, 10, Modifiers::empty()).is_none(),
+            "hover must be silent in Normal (1000) mode"
+        );
+        let off = handler();
+        assert!(
+            off.encode_mouse_hover(5, 10, Modifiers::empty()).is_none(),
+            "hover must be silent when the mouse protocol is Off"
+        );
+    }
+
+    #[test]
+    fn mouse_hover_legacy_any_event() {
+        let mut h = handler();
+        h.mouse_protocol = MouseProtocol::AnyEvent;
+        h.sgr_mouse = false;
+        let bytes = h.encode_mouse_hover(5, 10, Modifiers::empty());
+        assert_eq!(
+            bytes.as_deref(),
+            Some(b"\x1b[MC&+".as_slice()),
+            "legacy hover: pb=35→'C', px=6→'&', py=11→'+' (each +32)"
+        );
+    }
+
+    #[test]
+    fn mouse_hover_ctrl_modifier() {
+        let mut h = handler();
+        h.mouse_protocol = MouseProtocol::AnyEvent;
+        h.sgr_mouse = true;
+        let bytes = h.encode_mouse_hover(5, 10, Modifiers::CONTROL);
+        assert!(bytes.is_some(), "Ctrl+hover must encode in AnyEvent+SGR");
+        assert!(
+            bytes.unwrap().starts_with(b"\x1b[<51;6;11M"),
+            "Ctrl+hover must set the ctrl bit: pb = 35|16 = 51"
+        );
+    }
+
+    #[test]
+    fn mouse_left_drag_encoding_is_unchanged() {
+        // Regression guard: the R0-4 refactor of `encode_mouse` must leave
+        // the left-button drag bytes byte-identical in both formats.
+        let mut sgr = handler();
+        sgr.mouse_protocol = MouseProtocol::ButtonEvent;
+        sgr.sgr_mouse = true;
+        assert_eq!(
+            sgr.encode_mouse(
+                MouseButton::Left,
+                MouseAction::Move,
+                5,
+                10,
+                Modifiers::empty()
+            )
+            .as_deref(),
+            Some(b"\x1b[<32;6;11M".as_slice()),
+            "SGR left-drag encoding must stay byte-identical (pb=32)"
+        );
+        let mut legacy = handler();
+        legacy.mouse_protocol = MouseProtocol::AnyEvent;
+        legacy.sgr_mouse = false;
+        assert_eq!(
+            legacy
+                .encode_mouse(
+                    MouseButton::Left,
+                    MouseAction::Move,
+                    5,
+                    10,
+                    Modifiers::empty()
+                )
+                .as_deref(),
+            Some(b"\x1b[M@&+".as_slice()),
+            "legacy left-drag encoding must stay byte-identical (pb=32→'@')"
+        );
+    }
+
     // ── Bracketed paste ───────────────────────────────────────────
 
     #[test]

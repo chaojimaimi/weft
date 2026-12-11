@@ -711,6 +711,75 @@ fn parse_binding_double_plus_is_none() {
     assert!(parse_binding("++").is_none());
 }
 
+// v1.20.12 (round-0 R0-6): alias collisions on one chord resolve to the
+// lexicographically-first raw spelling, deterministically.
+#[test]
+fn from_overrides_alias_collision_is_deterministic() {
+    // "cmd+alt+t" and "cmd+option+t" both normalize to Cmd+Alt+T; the
+    // alphabetically-first raw spelling ("cmd+alt+t") must win no matter
+    // which order the HashMap iteration would hand them over.
+    for round in 0..64 {
+        let mut overrides = HashMap::new();
+        if round % 2 == 0 {
+            overrides.insert("cmd+alt+t".to_string(), Action::NewTab);
+            overrides.insert("cmd+option+t".to_string(), Action::CloseTab);
+        } else {
+            overrides.insert("cmd+option+t".to_string(), Action::CloseTab);
+            overrides.insert("cmd+alt+t".to_string(), Action::NewTab);
+        }
+        let kb = KeyBindings::from_overrides(&overrides);
+        assert_eq!(
+            kb.lookup(KeyCode::Char('t'), Modifiers::SUPER | Modifiers::ALT),
+            Some(Action::NewTab),
+            "round {round}: alias collision winner must be the lexicographically-first binding (cmd+alt+t)"
+        );
+    }
+}
+
+#[test]
+fn from_overrides_first_raw_binding_wins() {
+    // "ctrl+enter" < "ctrl+return" lexicographically, and both spellings
+    // parse to KeyCode::Enter — the enter spelling's action must win.
+    let mut overrides = HashMap::new();
+    overrides.insert("ctrl+return".to_string(), Action::Copy);
+    overrides.insert("ctrl+enter".to_string(), Action::Paste);
+    let kb = KeyBindings::from_overrides(&overrides);
+    assert_eq!(
+        kb.lookup(KeyCode::Enter, Modifiers::CONTROL),
+        Some(Action::Paste),
+        "ctrl+enter (lexicographically first) must win the shared Enter chord"
+    );
+}
+
+#[test]
+fn from_overrides_same_action_aliases_resolve() {
+    // Both alias spellings carry the SAME action — a harmless collision that
+    // resolves silently (no warn path, no panic) to that action.
+    let mut overrides = HashMap::new();
+    overrides.insert("cmd+t".to_string(), Action::NewTab);
+    overrides.insert("super+t".to_string(), Action::NewTab);
+    let kb = KeyBindings::from_overrides(&overrides);
+    assert_eq!(
+        kb.lookup(KeyCode::Char('t'), Modifiers::SUPER),
+        Some(Action::NewTab),
+        "same-action aliases (cmd+t / super+t) must resolve to that action"
+    );
+}
+
+#[test]
+fn from_overrides_still_replace_defaults() {
+    // Behavior unchanged: a single override replaces the default binding
+    // (the defaults bind cmd+t to NewTab).
+    let mut overrides = HashMap::new();
+    overrides.insert("cmd+t".to_string(), Action::CloseTab);
+    let kb = KeyBindings::from_overrides(&overrides);
+    assert_eq!(
+        kb.lookup(KeyCode::Char('t'), Modifiers::SUPER),
+        Some(Action::CloseTab),
+        "an override must still replace the default cmd+t = NewTab"
+    );
+}
+
 #[test]
 fn keybindings_default_has_copy_paste() {
     let kb = KeyBindings::default();

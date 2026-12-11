@@ -60,7 +60,7 @@ where
     }
     // v0.9 U-P2: regex support — compile once, find_iter per line.
     let re = if is_regex {
-        match regex::Regex::new(query) {
+        match super::compile_query_regex(query, case_sensitive) {
             Ok(re) => Some(re),
             Err(e) => return Err(RegexError(e.to_string())),
         }
@@ -141,7 +141,7 @@ pub fn find_in_flight(
         return Ok(Vec::new());
     }
     let re = if is_regex {
-        match regex::Regex::new(query) {
+        match super::compile_query_regex(query, case_sensitive) {
             Ok(re) => Some(re),
             Err(e) => return Err(RegexError(e.to_string())),
         }
@@ -198,11 +198,15 @@ pub fn find_in_flight(
 
 /// Slide over `line` looking for `needle_chars`. Calls `emit(col, len)`
 /// for each non-overlapping match. `col`/`len` are in chars (block text is
-/// plain — no wide-cell concept). When `case_sensitive` is `false`, both
-/// sides are lowercased before comparison; when `true`, exact char match.
+/// plain — no wide-cell concept). The substring path honors
+/// `case_sensitive`: when `false`, both sides are lowercased before
+/// comparison; when `true`, exact char match.
 ///
-/// v0.9 U-P2: when `re` is `Some`, runs `re.find_iter` instead of the
-/// substring path. `needle_chars` is ignored in regex mode.
+/// v0.9 U-P2: when `re` is `Some`, runs `re.find_iter` over the ORIGINAL
+/// line instead of the substring path — `needle_chars` is ignored, and
+/// since v1.20.12 (round-0 R0-3) `case_sensitive` is too: the compiled
+/// pattern carries the case mode, so offsets stay in the line's own char
+/// space.
 fn scan_line(
     needle_chars: &[char],
     line: &str,
@@ -211,18 +215,12 @@ fn scan_line(
     mut emit: impl FnMut(usize, usize),
 ) {
     if let Some(re) = re {
-        // Regex path. Lowercase the line if case-insensitive.
-        let line_str = if case_sensitive {
-            line.to_string()
-        } else {
-            line.to_lowercase()
-        };
-        for m in re.find_iter(&line_str) {
-            // Convert byte offsets to char offsets for col/len.
-            let start_byte = m.start();
-            let end_byte = m.end();
-            let start_char = line_str[..start_byte.min(line_str.len())].chars().count();
-            let end_char = line_str[..end_byte.min(line_str.len())].chars().count();
+        // v1.20.12 (round-0 R0-3): the pattern carries the case mode — match
+        // the original line (no per-line lowercase alloc, offsets in the
+        // line's own char space).
+        for m in re.find_iter(line) {
+            let start_char = line[..m.start()].chars().count();
+            let end_char = line[..m.end()].chars().count();
             emit(start_char, end_char - start_char);
         }
         return;
