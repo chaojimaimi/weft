@@ -73,3 +73,55 @@ fn copy_unscrolled_wrap_decisions_unchanged() {
         "unscrolled hard newline survives (existing behavior)"
     );
 }
+
+// v1.20.14 (round-1 piggyback): a row of nothing but spaces must copy to an
+// empty line regardless of where the selection starts. `row_cells_text`'s
+// trim cursor used to initialize at column 0, so `col_start == 0` pushed one
+// stray space while `col_start > 0` pushed nothing — same row, two results.
+
+#[test]
+fn copy_trims_a_blank_row_to_an_empty_line() {
+    let t = Terminal::with_scrollback(4, 5, 100);
+    // Nothing printed: row 0 is entirely spaces.
+    let sel = Selection::new(
+        GridPos::new(0, 0),
+        GridPos::new(0, 4),
+        SelectionMode::Simple,
+    );
+    assert_eq!(
+        sel.text_from_grid(t.grid()),
+        "",
+        "a fully blank row must trim to an empty line, not a lone space"
+    );
+}
+
+#[test]
+fn copy_blank_row_is_empty_from_any_column_start() {
+    let t = Terminal::with_scrollback(4, 5, 100);
+    let sel = Selection::new(
+        GridPos::new(0, 2),
+        GridPos::new(0, 4),
+        SelectionMode::Simple,
+    );
+    assert_eq!(
+        sel.text_from_grid(t.grid()),
+        "",
+        "blank-row copy must match the col_start == 0 result"
+    );
+}
+
+#[test]
+fn copy_keeps_inner_spaces_in_a_partly_filled_row() {
+    let mut t = Terminal::with_scrollback(4, 5, 100);
+    t.process(b"a  b");
+    let sel = Selection::new(
+        GridPos::new(0, 0),
+        GridPos::new(0, 4),
+        SelectionMode::Simple,
+    );
+    assert_eq!(
+        sel.text_from_grid(t.grid()),
+        "a  b",
+        "trimming must only drop the tail, never the inner spaces"
+    );
+}

@@ -155,19 +155,27 @@ impl Selection {
 /// PROGRESS; not "fixed" here under the zero-behavior red line).
 fn row_cells_text(grid: &Grid, row: usize, col_start: usize, col_end: usize, trim: bool) -> String {
     let mut out = String::new();
-    let mut last = col_end;
+    let mut last = Some(col_end);
     if trim {
-        last = 0;
+        // v1.20.14 (round-1 piggyback): `None` until real content shows up, so
+        // a blank row trims to an empty line no matter where the selection
+        // starts (it used to stop at 0 and push one stray space when
+        // `col_start == 0`, nothing otherwise — same row, two results).
+        let mut found: Option<usize> = None;
         for col in col_start..=col_end {
             let cell = grid.cell(row, col);
             if cell.flags.contains(CellFlags::WIDE_SPACER) {
                 continue;
             }
             if cell.flags.contains(CellFlags::EXTRA) || cell.character != ' ' {
-                last = col;
+                found = Some(col);
             }
         }
+        last = found;
     }
+    let Some(last) = last else {
+        return String::new();
+    };
     for col in col_start..=last {
         let cell = grid.cell(row, col);
         if cell.flags.contains(CellFlags::WIDE_SPACER) {
