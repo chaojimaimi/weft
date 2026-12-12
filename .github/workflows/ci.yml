@@ -14,7 +14,10 @@ jobs:
   build-and-test:
     name: Build + test (macOS)
     runs-on: macos-15
-    timeout-minutes: 20
+    # v1.20.14: a cold-cache run needs ~20 min for the verify steps plus the
+    # cold-cache target packaging/upload, and run 48956485829 was cancelled
+    # at the old 20-minute cap with every check green. 45 gives 2x headroom.
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v4
