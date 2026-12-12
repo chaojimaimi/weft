@@ -89,7 +89,8 @@ pub struct FlatStorage {
 
     /// Logical insertion position: saturated count of rows ever pushed.
     /// `clear` (CSI 3J) deliberately does NOT reset it — screen-capture
-    /// baselines and block anchors stay valid (D3 / scrollback.rs:89-95).
+    /// baselines and block anchors stay valid (D3 / scrollback.rs:89-95) —
+    /// and a full reset continues it instead (`resume_at`).
     position: u64,
 }
 
@@ -203,6 +204,16 @@ impl FlatStorage {
         self.position
     }
 
+    /// v1.20.14 (round-1 R1-4): continue the insertion position of a storage
+    /// that replaces another one — the fresh grid a full reset builds. The
+    /// caller passes a position beyond every position the old storage could
+    /// name, so an anchor sampled before the replacement can never alias one
+    /// sampled after it. Only meaningful on an empty storage.
+    pub(crate) fn resume_at(&mut self, position: u64) {
+        debug_assert!(self.is_empty(), "resume_at continues an empty storage");
+        self.position = self.position.max(position);
+    }
+
     /// Index of the row whose insert position is `position`, over the
     /// unified document index space.
     ///
@@ -213,7 +224,9 @@ impl FlatStorage {
     /// name the command line while it still lives in the viewport
     /// (`position() + its viewport row`). Anchor-epoch validation (a
     /// position from a cleared-and-recreated buffer) is the caller's job —
-    /// `grid::region` bounds the anchor by `position() + num_rows`.
+    /// `grid::region` bounds the anchor by `position() + num_rows`; a full
+    /// reset now continues the position domain through `resume_at`, so its
+    /// fresh buffer never reuses old positions.
     pub fn index_since(&self, position: u64) -> usize {
         let oldest = self.position.saturating_sub(self.len() as u64);
         position.max(oldest).saturating_sub(oldest) as usize

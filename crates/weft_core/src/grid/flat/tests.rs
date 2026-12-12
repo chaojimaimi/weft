@@ -829,3 +829,52 @@ fn get_keeps_wide_glyph_straddling_the_wrap_width_whole() {
         "spacer half is rebuilt instead of dropped"
     );
 }
+
+// ── v1.20.14 (round-1 R1-4): position-domain continuation across a reset ──
+
+#[test]
+fn resume_at_continues_the_position_domain() {
+    let mut storage = FlatStorage::new(5, 100);
+    assert!(storage.is_empty());
+
+    // A full reset hands the fresh storage a position past everything the
+    // replaced storage could name.
+    storage.resume_at(40);
+    assert_eq!(storage.position(), 40);
+    assert_eq!(storage.len(), 0);
+    assert_eq!(storage.index_since(40), 0);
+    assert_eq!(
+        storage.index_since(45),
+        5,
+        "future anchors map to virtual indices"
+    );
+    assert_eq!(
+        storage.index_since(39),
+        0,
+        "an anchor below the domain start clamps to the first retained row"
+    );
+
+    // Lowering the floor is a no-op: the domain only ever moves forward.
+    // (Still empty here — resume_at's debug_assert forbids a non-empty call;
+    // the max() contract is what the second panic test enforces at scale.)
+    storage.resume_at(10);
+    assert_eq!(
+        storage.position(),
+        40,
+        "resume_at must never pull the position back"
+    );
+
+    storage.push(&row_of('a', 5));
+    storage.push(&row_of('b', 5));
+    assert_eq!(storage.position(), 42);
+    assert_eq!(storage.index_since(40), 0);
+    assert_eq!(storage.index_since(41), 1);
+}
+
+#[test]
+#[should_panic(expected = "resume_at continues an empty storage")]
+fn resume_at_on_a_non_empty_storage_panics() {
+    let mut storage = FlatStorage::new(5, 100);
+    storage.push(&row_of('a', 5));
+    storage.resume_at(100);
+}

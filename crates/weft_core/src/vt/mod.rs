@@ -30,6 +30,7 @@ mod osc_guard;
 mod perform;
 mod render_mode;
 mod replies;
+mod reset;
 mod screen_exit;
 // v1.11.3 (PLAN_v1113 §2.1): colon-form SGR group handlers — extracted so
 // the facade stays within its architecture-gate budget.
@@ -513,19 +514,6 @@ impl Terminal {
         }
     }
 
-    /// Full terminal reset (RIS / ESC c).
-    pub fn reset(&mut self) {
-        let rows = self.grid.num_rows;
-        let cols = self.grid.num_cols;
-        // rust-reviewer v1.11.4 Major-1: RIS clears the negotiated keyboard
-        // stacks (via the fresh struct) but must NOT resurrect the user's
-        // `[compat] kitty_keyboard = false` switch — an app-sent `ESC c`
-        // would otherwise override the config-level kill switch.
-        let kitty_enabled = self.kitty_protocol_enabled;
-        *self = Self::new(rows, cols);
-        self.kitty_protocol_enabled = kitty_enabled;
-    }
-
     /// Snapshot the command line at OSC 133;B (preexec). Real shells emit a
     /// `\n` after the user presses Enter, so the cursor sits on a fresh line
     /// *below* the command — walk up to the nearest non-empty row. This is
@@ -651,3 +639,8 @@ mod wide_fastpath_tests;
 // in their own file instead of the 6600-line tests.rs (line-budget red line).
 #[cfg(test)]
 mod saved_cursor_tests;
+
+// v1.20.14 (round-1 R1-4): RIS keeps the session's own state — the
+// injected config, scrollback capacity, block tracker and input history.
+#[cfg(test)]
+mod reset_tests;

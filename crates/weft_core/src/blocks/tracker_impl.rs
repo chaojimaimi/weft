@@ -240,6 +240,39 @@ impl BlockTracker {
         self.command_begin_position = None;
     }
 
+    /// v1.20.14 (audit round-1 ④): RIS (`ESC c`) wiped the grid every
+    /// grid-position anchor refers to. The tracker itself survives the reset —
+    /// only the anchors need attention. `cursor_position` is the fresh grid's
+    /// scrollback position plus the cursor row.
+    ///
+    /// - **Plain in-flight command** (`sleep 5 && echo done`, or `reset`
+    ///   itself): the process keeps running across RIS, so capture continues
+    ///   and the closing `133;D` still records the real exit code. Re-anchor
+    ///   the live region to the fresh cursor position.
+    /// - **Screen-owned session** (primary-screen TUI): its only content source
+    ///   is the grid document, which is gone. Finalize what was captured, with
+    ///   an unknown exit code — the same shape as an interrupted command.
+    /// - **Not executing**: a `submit_command`-primed anchor refers to the old
+    ///   grid; drop it.
+    pub fn on_terminal_reset(&mut self, cursor_position: u64) {
+        if self.screen_document_start.is_some() {
+            self.finish_deferred_screen_command(None);
+            return;
+        }
+        // Past this point the screen-owned document is gone, and `settling`
+        // is only ever raised for one (defer_screen_command_end), so the
+        // settle window cannot be open here.
+        debug_assert!(
+            !self.settling,
+            "the settle window only exists for a screen-owned session"
+        );
+        if self.phase == ShellPhase::CommandExecuting {
+            self.command_begin_position = Some(cursor_position);
+        } else {
+            self.command_begin_position = None;
+        }
+    }
+
     /// All finished blocks (newest last). The history panel / search read this
     /// (includes blocks loaded from SQLite on startup).
     pub fn blocks(&self) -> &[Block] {

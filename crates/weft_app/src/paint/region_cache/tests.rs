@@ -774,3 +774,8 @@ fn registry_drift_during_scroll_forces_wholesale_not_advance() {
 // suite, split to a #[path] submodule (tests.rs budget discipline).
 #[path = "tests/high_water.rs"]
 mod high_water;
+
+// v1.20.14 (revision 3): RIS position-domain continuation — the region
+// cache must rebuild wholesale across a terminal reset.
+#[path = "tests/terminal_reset.rs"]
+mod terminal_reset;
