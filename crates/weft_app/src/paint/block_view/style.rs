@@ -220,6 +220,7 @@ impl MetalRenderer {
             chunk_idx: key_input.chunk_idx as u32,
             cols: paint.max_cols as u32,
             char_offset: paint.char_offset as u32,
+            text_len: paint.text.len() as u32,
             render_generation: key_input.render_generation,
             palette_fingerprint: key_input.palette_fingerprint,
             fallback_fg: [
@@ -750,3 +751,9 @@ mod tests {
 #[cfg(test)]
 #[path = "style_n2_tests.rs"]
 mod n2_tests;
+
+// v1.20.13: wrap-table/vertex-cache regression suites — companion file for
+// the same reason as n2_tests above.
+#[cfg(test)]
+#[path = "style_wrap_width_tests.rs"]
+mod wrap_width_tests;

@@ -17,8 +17,9 @@ pub(crate) const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_CACHE_ENTRIES: usize = 512;
 
 /// Identity key for a single styled line chunk. Two keys match only when
-/// every field is identical — pane, block, line position, wrap chunk,
-/// geometry, render generation, palette, fallback color, and canvas agree.
+/// every field is identical — pane, block, line position, wrap chunk, row
+/// text length, geometry, render generation, palette, fallback color, and
+/// canvas agree.
 ///
 /// `pane_session_id` uses `Pane::pane_session_id` (global, monotonic) so
 /// entries from a closed pane are naturally evicted by namespace mismatch
@@ -31,6 +32,14 @@ pub(crate) struct StyledLineCacheKey {
     pub(crate) chunk_idx: u32,
     pub(crate) cols: u32,
     pub(crate) char_offset: u32,
+    /// v1.20.13: byte length of THIS row's text. `cols` + `char_offset` do
+    /// not identify a wrapped row: during a live resize the wrap table stays
+    /// at the old width (rewrap freeze) while rows paint at the new one, so
+    /// chunk 0 of a line was cached under the new paint width with the OLD
+    /// wrap's — differently long — first row, and served again after the
+    /// table was rebuilt. Within one line a `(char_offset, text_len)` pair
+    /// names exactly one contiguous slice, so equal keys mean equal text.
+    pub(crate) text_len: u32,
     pub(crate) render_generation: u64,
     pub(crate) palette_fingerprint: u64,
     /// `f32::to_bits()` for each of the 4 fallback color channels.
@@ -321,6 +330,7 @@ mod tests {
             chunk_idx: chunk,
             cols: 80,
             char_offset: 0,
+            text_len: 0,
             render_generation: 1,
             palette_fingerprint: 0,
             fallback_fg: [0; 4],
@@ -402,6 +412,16 @@ mod tests {
         let s = src("hello");
         cache.insert(k, Arc::clone(&s), None, vec![1.0; 12]);
         k.char_offset = 40;
+        assert!(cache.lookup(&k, &s, None).is_none());
+    }
+
+    #[test]
+    fn text_len_change_is_miss() {
+        let mut cache = StyledLineCache::new();
+        let mut k = key(1, 10, 0, 0);
+        let s = src("hello");
+        cache.insert(k, Arc::clone(&s), None, vec![1.0; 12]);
+        k.text_len = 40;
         assert!(cache.lookup(&k, &s, None).is_none());
     }
 

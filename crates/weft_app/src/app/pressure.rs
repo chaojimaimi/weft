@@ -300,6 +300,7 @@ mod tests {
             chunk_idx: 0,
             cols: 80,
             char_offset: 0,
+            text_len: 0,
             render_generation: 1,
             palette_fingerprint: 1,
             fallback_fg: [0; 4],
