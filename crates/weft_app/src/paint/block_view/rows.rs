@@ -107,7 +107,7 @@ impl MetalRenderer {
         &self,
         live: Option<&weft_core::blocks::InFlightBlock>,
     ) -> bool {
-        live.map_or(true, |l| l.screen_origin) && self.frame_trace.borrow().build_us() < 8_000
+        live.is_none_or(|l| l.screen_origin) && self.frame_trace.borrow().build_us() < 8_000
     }
 
     /// Compute block-view rows for hit-testing WITHOUT building vertices.

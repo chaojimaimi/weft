@@ -274,7 +274,12 @@ pub(super) async fn read_loop(
     // the FSM (no carry buffer needed).
     let mut mouse_scanner = MouseDisableScanner::new();
 
-    let async_fd = match tokio::io::unix::AsyncFd::new(fd) {
+    // SAFETY: `fd` is an owned, open PTY master descriptor. It is moved into
+    // the `AsyncFd` and nothing closes or replaces it while the `AsyncFd`
+    // lives, so `as_raw_fd()` keeps returning the same valid descriptor.
+    // (tokio 1.53.3: `AsyncFd::new` is deprecated in favor of an explicit
+    // `register` — v1.20.14 R1-7.)
+    let async_fd = match unsafe { tokio::io::unix::AsyncFd::register(fd) } {
         Ok(fd) => fd,
         Err(e) => {
             tracing::error!(error = %e, "failed to create async fd for PTY read");

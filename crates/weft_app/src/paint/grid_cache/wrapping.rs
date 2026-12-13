@@ -254,7 +254,7 @@ mod tests {
         assert!(chunks
             .iter()
             .skip(1)
-            .all(|chunk| chunk.chars().next().map_or(true, |ch| !ch.is_whitespace())));
+            .all(|chunk| chunk.chars().next().is_none_or(|ch| !ch.is_whitespace())));
     }
 
     #[test]

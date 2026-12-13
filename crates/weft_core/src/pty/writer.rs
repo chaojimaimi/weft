@@ -151,7 +151,12 @@ impl PtyWriter {
             }
             OwnedFd::from_raw_fd(new_fd)
         };
-        let writer = AsyncFd::new(duped).expect("failed to create async fd for write");
+        // SAFETY: `duped` is an owned descriptor freshly returned by `dup(2)`
+        // on the PTY master; it is moved into the `AsyncFd` and stays open and
+        // unchanged for its whole lifetime. (tokio 1.53.3: `AsyncFd::new` is
+        // deprecated in favor of an explicit `register` — v1.20.14 R1-7.)
+        let writer =
+            unsafe { AsyncFd::register(duped) }.expect("failed to register async fd for write");
         // Use the AsyncFd to perform a non-blocking write.
         let mut written = 0usize;
         loop {

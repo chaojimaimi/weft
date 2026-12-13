@@ -30,7 +30,7 @@ pub(crate) const MAX_STYLED_OUTPUT_JSON_BYTES: usize = 1024 * 1024;
 
 /// SQLite-backed store of finished command blocks.
 ///
-/// Wraps a single [`rusqlite::Connection`]. rusqlite 0.31 implements
+/// Wraps a single [`rusqlite::Connection`]. rusqlite 0.41 implements
 /// `Connection: Send` (moving the whole store across threads is fine) but
 /// **not** `Sync` — `&BlockStore` must never be shared between threads.
 /// Every background consumer (prune routine, palette search worker) opens

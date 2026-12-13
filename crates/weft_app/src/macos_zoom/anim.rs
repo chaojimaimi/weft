@@ -437,8 +437,7 @@ pub(crate) fn install_zoom_override_hook(window: &winit::window::Window) {
         // runtime's untyped `Imp` form (same pattern as the setFrameSize and
         // displayLayer hooks).
         let imp_raw: unsafe extern "C" fn() = unsafe { std::mem::transmute(imp) };
-        let types: &'static std::ffi::CStr = std::ffi::CStr::from_bytes_with_nul(b"v@:@\0")
-            .expect("static encoding has no interior NUL");
+        let types: &'static std::ffi::CStr = c"v@:@";
         // SAFETY: adding `zoom:` to winit's window class; a false return
         // means the class already implements it and we never replace that.
         let added = unsafe {

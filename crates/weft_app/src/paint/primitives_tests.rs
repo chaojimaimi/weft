@@ -363,7 +363,7 @@ fn push_rounded_left_stripe_subpixel_radius_spans_full_height() {
     assert_eq!(verts.len(), 72);
     let mut min_y = f32::MAX;
     let mut max_y = f32::MIN;
-    for v in verts.chunks_exact(12) {
+    for v in verts.as_chunks::<12>().0 {
         min_y = min_y.min(v[1]);
         max_y = max_y.max(v[1]);
     }
@@ -464,7 +464,7 @@ fn scale_vertex_alpha_fades_every_layer_and_preserves_masks() {
     scale_vertex_alpha(&mut verts, 0.5);
     assert_eq!(verts.len(), 72);
     // Every vertex: fg alpha at offset 7, bg alpha at offset 11.
-    for v in verts.chunks_exact(12) {
+    for v in verts.as_chunks::<12>().0 {
         assert_eq!(v[7], 0.5);
         assert_eq!(v[11], 0.5);
     }
@@ -478,7 +478,7 @@ fn scale_vertex_alpha_fades_every_layer_and_preserves_masks() {
         [0.9, 0.9, 0.9, 0.25],
     );
     scale_vertex_alpha(&mut masked, 0.4);
-    for v in masked.chunks_exact(12) {
+    for v in masked.as_chunks::<12>().0 {
         assert_eq!(v[7], 0.0);
         assert!((v[11] - 0.1).abs() < 1e-6);
     }

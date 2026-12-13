@@ -296,7 +296,7 @@ pub(crate) fn pane_divider_at(
                             bounds,
                         },
                     );
-                    if best.as_ref().map_or(true, |(bd, _)| dist < *bd) {
+                    if best.as_ref().is_none_or(|(bd, _)| dist < *bd) {
                         best = Some(candidate);
                     }
                 }
@@ -328,7 +328,7 @@ pub(crate) fn pane_divider_at(
                             bounds,
                         },
                     );
-                    if best.as_ref().map_or(true, |(bd, _)| dist < *bd) {
+                    if best.as_ref().is_none_or(|(bd, _)| dist < *bd) {
                         best = Some(candidate);
                     }
                 }

@@ -533,7 +533,9 @@ fn emoji_rgba_preserves_color_channels() {
     let pixels =
         rasterize_emoji_rgba(&font, '🦞', 28.0, 28, 32, 6.0).expect("lobster must rasterize");
     let colored = pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|px| px[3] > 0 && (px[0] > 0 || px[1] > 0 || px[2] > 0))
         .count();
     assert!(
@@ -814,7 +816,7 @@ fn probe_openclaw_symbol_rasterization() {
             );
             match rgba {
                 Some(buf) => {
-                    let opaque = buf.chunks_exact(4).filter(|px| px[3] > 0).count();
+                    let opaque = buf.as_chunks::<4>().0.iter().filter(|px| px[3] > 0).count();
                     println!(
                         "U+{:04X} {:>2}: RGBA Some, alpha>0 px = {}/{}",
                         ch as u32,
@@ -850,7 +852,7 @@ fn probe_openclaw_symbol_rasterization() {
         descent,
     );
     assert!(
-        em_rgba.is_some_and(|b| b.chunks_exact(4).any(|px| px[3] > 0)),
+        em_rgba.is_some_and(|b| b.as_chunks::<4>().0.iter().any(|px| px[3] > 0)),
         "✅ must rasterize to a non-blank RGBA bitmap (else it renders blank)"
     );
 }

@@ -12,7 +12,7 @@ homepage = "https://github.com/chaojimaimi/weft"
 readme = "README.md"
 keywords = ["terminal", "macos", "metal", "gpu"]
 categories = ["command-line-utilities", "gui"]
-rust-version = "1.75"
+rust-version = "1.89"
 
 [workspace.dependencies]
 # Core
@@ -98,7 +98,7 @@ pulldown-cmark = { version = "0.12", default-features = false }
 # Window icon (PNG decode for winit runtime icon)
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Persistence
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 # v1.6 AI integration: HTTP client (rustls-tls to avoid OpenSSL on macOS).
 # Pulled in by `crates/weft_app/src/ai/`; the module has been fully wired
 # into the app since v1.8 (Ollama-only per ROADMAP DC-9/DC-10).

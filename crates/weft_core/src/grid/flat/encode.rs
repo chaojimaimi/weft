@@ -154,7 +154,7 @@ impl FlatStorage {
             static OCC_AUDIT_SEQ: AtomicU64 = AtomicU64::new(0);
             let seq = OCC_AUDIT_SEQ.fetch_add(1, Ordering::Relaxed);
             let first_row_of_storage = self.index.len() == 0;
-            if first_row_of_storage || seq % 1024 == 0 {
+            if first_row_of_storage || seq.is_multiple_of(1024) {
                 let scanned = row
                     .cells
                     .iter()

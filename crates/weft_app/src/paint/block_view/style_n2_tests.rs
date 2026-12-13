@@ -87,7 +87,7 @@ fn info_cluster_is_one_width_two_cell_and_post_fe0f_style_stays_aligned() {
     let cw = renderer.cell_width() as f32;
     let mut quads: Vec<[f32; 4]> = Vec::new(); // [x0, y0, x1, y1]
     let mut fgs: Vec<[f32; 4]> = Vec::new();
-    for q in verts.chunks_exact(72) {
+    for q in verts.as_chunks::<72>().0 {
         let fg = [q[4], q[5], q[6], q[7]];
         if fg == [0.0; 4] {
             continue;
@@ -184,7 +184,7 @@ fn selection_boundary_at_fe0f_index_does_not_shift_cluster_highlight() {
         let mut verts = Vec::new();
         renderer.push_block_output_text(&mut verts, paint);
         let mut out = Vec::new();
-        for q in verts.chunks_exact(72) {
+        for q in verts.as_chunks::<72>().0 {
             if [q[4], q[5], q[6], q[7]] != [0.0; 4] {
                 continue; // text quad
             }

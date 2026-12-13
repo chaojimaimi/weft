@@ -77,7 +77,7 @@ pub(crate) fn sustained_alt_cols_kind(
         return TuiColsKind::Content;
     }
     // Isolated entry (no recent exit) → immediate Full (fixes less/vim startup)
-    if since_last_exit.map_or(true, |d| d >= Duration::from_millis(ALT_REENTRY_BURST_MS)) {
+    if since_last_exit.is_none_or(|d| d >= Duration::from_millis(ALT_REENTRY_BURST_MS)) {
         return TuiColsKind::Full;
     }
     // Burst re-entry: apply sustained residency threshold

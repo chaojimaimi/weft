@@ -86,7 +86,7 @@ fn display_col_of_line_text(text: &str, cols: usize) -> usize {
 /// single-chunk `cols` semantics are pinned by T16c geometry and the IME
 /// preedit clamp.
 pub(crate) fn wrap_pending_clamp(col: usize, cols: usize, line_width: usize) -> usize {
-    if col > 0 && col == line_width && line_width > cols && col % cols == 0 {
+    if col > 0 && col == line_width && line_width > cols && col.is_multiple_of(cols) {
         col - 1
     } else {
         col

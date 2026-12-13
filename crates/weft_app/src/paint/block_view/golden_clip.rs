@@ -93,7 +93,7 @@ fn golden_scroll_clip_boundary() {
     );
     let mut max_y1 = f32::MIN;
     let mut boundary_cropped = false;
-    for quad in verts.chunks_exact(QUAD_FLOATS) {
+    for quad in verts.as_chunks::<QUAD_FLOATS>().0 {
         let mut y0 = f32::INFINITY;
         let mut y1 = f32::NEG_INFINITY;
         for v in 0..6 {

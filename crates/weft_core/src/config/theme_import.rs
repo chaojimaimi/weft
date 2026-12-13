@@ -388,8 +388,7 @@ fn pick_accent(palette: &[Color], background: Color) -> Color {
             continue;
         }
         let score = chroma(candidate);
-        // MSRV 1.75：`Option::is_none_or` 要 1.82，这里保持 `map_or`。
-        if best.map_or(true, |(best_score, _)| score > best_score) {
+        if best.is_none_or(|(best_score, _)| score > best_score) {
             best = Some((score, candidate));
         }
     }

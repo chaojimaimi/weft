@@ -63,7 +63,7 @@ pub(crate) fn word_at(line: &str, col: usize) -> Option<(usize, usize)> {
             }
             slashes += 1;
         }
-        if slashes % 2 == 0 {
+        if slashes.is_multiple_of(2) {
             break; // real word boundary
         }
         if start == end {

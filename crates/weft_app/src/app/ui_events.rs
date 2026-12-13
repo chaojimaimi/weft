@@ -164,7 +164,7 @@ impl DockBadgeDebounce {
         let pending = self.pending.take()?;
         let due = self
             .last_applied
-            .map_or(true, |last| now.duration_since(last) >= PROGRESS_DEBOUNCE);
+            .is_none_or(|last| now.duration_since(last) >= PROGRESS_DEBOUNCE);
         if due {
             self.last_applied = Some(now);
             Some(pending)

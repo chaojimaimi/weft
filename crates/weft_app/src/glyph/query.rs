@@ -23,7 +23,6 @@ pub(super) fn cluster_wants_color_atlas(is_emoji: bool, emoji_font_has_base: boo
 /// returns the blind primary carrying no glyph (the all-zero-bitmap trap the
 /// third hop fixed for ✓/✔/✗). Pure field-by-field reads so call sites stay
 /// borrow-disjoint (same reason the ladders take `&Option<Font>`).
-/// MSRV 注意: 用 map_or(true, …),勿 is_none_or(项目既有备案,query.rs:132)。
 fn narrow_ladder_blind(
     primary: &Font,
     symbol: &Option<Font>,
@@ -33,10 +32,10 @@ fn narrow_ladder_blind(
     primary.glyph_for_char(ch).is_none()
         && symbol
             .as_ref()
-            .map_or(true, |f| f.glyph_for_char(ch).is_none())
+            .is_none_or(|f| f.glyph_for_char(ch).is_none())
         && menlo
             .as_ref()
-            .map_or(true, |f| f.glyph_for_char(ch).is_none())
+            .is_none_or(|f| f.glyph_for_char(ch).is_none())
 }
 
 /// v1.20.3 WP4: TRUE iff the wide ladder (cjk → SDG → narrow tail) also ends
@@ -51,12 +50,10 @@ fn wide_ladder_blind(
     ch: char,
 ) -> bool {
     narrow_ladder_blind(primary, symbol, menlo, ch)
-        && cjk
-            .as_ref()
-            .map_or(true, |f| f.glyph_for_char(ch).is_none())
+        && cjk.as_ref().is_none_or(|f| f.glyph_for_char(ch).is_none())
         && wide_fallback
             .as_ref()
-            .map_or(true, |f| f.glyph_for_char(ch).is_none())
+            .is_none_or(|f| f.glyph_for_char(ch).is_none())
 }
 
 /// v1.20.3 WP4: pool-first resolution — `Some(pool index)` wins, otherwise
@@ -188,11 +185,10 @@ impl GlyphAtlas {
         // SDG。Per-session at most one load (首次 miss).
         if is_wide && self.wide_fallback_font.is_none() && may_need_wide_fallback(ch) {
             // cjk 加载失败(None)也算 miss → SDG 仍兜底。
-            // MSRV 注意:勿用 is_none_or(项目已有 MSRV 陷阱备案),用 map_or(true, …)。
             let cjk_misses = self
                 .cjk_font
                 .as_ref()
-                .map_or(true, |f| f.glyph_for_char(ch).is_none());
+                .is_none_or(|f| f.glyph_for_char(ch).is_none());
             if cjk_misses {
                 self.wide_fallback_font = resolve_font(
                     "Apple SD Gothic Neo",

@@ -130,7 +130,7 @@ impl App {
                 || self
                     .sessions
                     .active()
-                    .map_or(true, |tab| tab.pane_session_id != result.pane_session_id)
+                    .is_none_or(|tab| tab.pane_session_id != result.pane_session_id)
             {
                 continue;
             }

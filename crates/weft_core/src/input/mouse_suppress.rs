@@ -317,7 +317,7 @@ mod tests {
     fn overlong_params_reset_the_scanner() {
         let mut s = MouseDisableScanner::new();
         let mut bytes = b"\x1b[?1003".to_vec();
-        bytes.extend(std::iter::repeat(b'1').take(MAX_PRIV_PARAMS + 8));
+        bytes.extend(std::iter::repeat_n(b'1', MAX_PRIV_PARAMS + 8));
         bytes.push(b'l');
         assert!(
             !s.feed(&bytes),

@@ -67,7 +67,7 @@ pub(crate) fn extend_rect_mapped(vertices: &[f32], baked: Rect, current: Rect, o
     );
     let start = out.len();
     out.extend_from_slice(vertices);
-    for v in out[start..].chunks_exact_mut(VERTEX_FLOATS) {
+    for v in out[start..].as_chunks_mut::<VERTEX_FLOATS>().0 {
         let [x, y] = frozen_rect_affine(baked, current, [v[0], v[1]]);
         v[0] = x;
         v[1] = y;

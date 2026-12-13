@@ -241,7 +241,7 @@ fn frozen_serve_follows_pane_rect_and_identity_stays_byte_exact() {
     assert_eq!(span(&mapped, 0, 1), (30.0, 42.0), "band quad y span");
     assert_eq!(span(&mapped, 1, 0), (44.0, 236.0), "content quad x span");
     assert_eq!(span(&mapped, 1, 1), (50.0, 62.0), "content quad y span");
-    for (qi, quad) in mapped.chunks_exact(QUAD_FLOATS).enumerate() {
+    for (qi, quad) in mapped.as_chunks::<QUAD_FLOATS>().0.iter().enumerate() {
         let baked_quad = &baked[qi * QUAD_FLOATS..(qi + 1) * QUAD_FLOATS];
         for v in 0..6 {
             let x = quad[v * VERTEX_FLOATS];

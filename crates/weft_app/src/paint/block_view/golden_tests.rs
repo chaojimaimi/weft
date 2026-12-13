@@ -621,7 +621,7 @@ fn assert_selection_wins_over_explicit_bg(
     };
     let mut band_intervals: Vec<(f32, f32)> = Vec::new();
     let mut explicit_intervals: Vec<(f32, f32)> = Vec::new();
-    for quad in verts.chunks_exact(QUAD_FLOATS) {
+    for quad in verts.as_chunks::<QUAD_FLOATS>().0 {
         let bg = [quad[8], quad[9], quad[10], quad[11]];
         if bg == band {
             band_intervals.push(x_interval(quad));

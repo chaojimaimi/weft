@@ -233,7 +233,7 @@ impl Grid {
         let cursor_row = self.cursor.row;
         let scrollback = (scrollback_start..self.scrollback.len()).filter_map(|index| {
             scrollback_owned
-                .map_or(true, |owned| owned.get(index).copied().unwrap_or(false))
+                .is_none_or(|owned| owned.get(index).copied().unwrap_or(false))
                 .then(|| self.scrollback.get(index))
                 .flatten()
         });
@@ -248,7 +248,7 @@ impl Grid {
             .enumerate()
             .skip(viewport_start.min(self.num_rows))
             .filter(|(index, _)| {
-                viewport_owned.map_or(true, |owned| owned.get(*index).copied().unwrap_or(false))
+                viewport_owned.is_none_or(|owned| owned.get(*index).copied().unwrap_or(false))
             })
             .collect();
         // v1.10.7: tag each row with whether it is the cursor's grid row.
@@ -260,9 +260,8 @@ impl Grid {
         // (scrollback first), which shifted the match by the number of
         // scrollback rows between `document_start` and the viewport origin —
         // the caret/preedit then landed N rows above the real input row.
-        let cursor_row_excluded = !viewport_owned.map_or(true, |owned| {
-            owned.get(cursor_row).copied().unwrap_or(false)
-        });
+        let cursor_row_excluded =
+            !viewport_owned.is_none_or(|owned| owned.get(cursor_row).copied().unwrap_or(false));
         let scrollback_tagged = scrollback.map(|row| (false, row));
         let viewport_tagged = viewport_indexed
             .into_iter()

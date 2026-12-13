@@ -88,9 +88,7 @@ pub(crate) fn install_zoom_sequence_hook(window: &winit::window::Window) {
         let imp_raw: unsafe extern "C" fn() = unsafe { std::mem::transmute(imp) };
         // Type encoding: "v@:{CGSize=dd}" = void return, id self, SEL _cmd,
         // NSSize argument.
-        let types: &'static std::ffi::CStr =
-            std::ffi::CStr::from_bytes_with_nul(b"v@:{CGSize=dd}\0")
-                .expect("static encoding has no interior NUL");
+        let types: &'static std::ffi::CStr = c"v@:{CGSize=dd}";
         let added = unsafe {
             objc2::ffi::class_addMethod(view_class, sel.as_ptr(), Some(imp_raw), types.as_ptr())
         };
@@ -425,8 +423,7 @@ pub(crate) fn install_display_layer_hook(window: &winit::window::Window) {
             // the runtime's untyped `Imp` form is sound for the Objective-C
             // calling convention (same pattern as the setFrameSize hook).
             let imp_raw: unsafe extern "C" fn() = unsafe { std::mem::transmute(imp) };
-            let types: &'static std::ffi::CStr = std::ffi::CStr::from_bytes_with_nul(b"v@:@\0")
-                .expect("static encoding has no interior NUL");
+            let types: &'static std::ffi::CStr = c"v@:@";
             // SAFETY: adding `displayLayer:` to the winit view class. Guard
             // semantics per the Z-d convention: succeeds only because the
             // class itself lacks the selector; a false return here (we are

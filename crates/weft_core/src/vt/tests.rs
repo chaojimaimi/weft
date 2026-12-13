@@ -4768,7 +4768,7 @@ fn xtgettcap_overlong_payload_is_capped_and_discarded() {
     let mut t = term();
     let mut seq = Vec::with_capacity(5200);
     seq.extend_from_slice(b"\x1bP+q");
-    seq.extend(std::iter::repeat(b'4').take(5000)); // 5000 bytes, no ST yet
+    seq.extend(std::iter::repeat_n(b'4', 5000)); // 5000 bytes, no ST yet
     seq.extend_from_slice(b"\x1b\\");
     t.process(&seq); // must not panic; memory bounded by the 1KiB cap
     assert_eq!(

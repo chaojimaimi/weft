@@ -218,7 +218,7 @@ impl App {
             let complete_block_overlay = self
                 .renderer
                 .as_ref()
-                .map_or(true, |r| r.complete_block_overlay);
+                .is_none_or(|r| r.complete_block_overlay);
             let mut rows_from_bottom = 0usize;
             for (i, b) in blocks.iter().enumerate().rev() {
                 if i == block_idx {
@@ -340,7 +340,7 @@ impl App {
                     // the layout pass lays out (overlay flag routed).
                     self.renderer
                         .as_ref()
-                        .map_or(true, |r| r.complete_block_overlay),
+                        .is_none_or(|r| r.complete_block_overlay),
                     self.renderer.as_ref().map(|r| &r.block_diagnose_state),
                 );
                 // Compute visible rows from the renderer's actual geometry.

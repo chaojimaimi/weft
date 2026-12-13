@@ -188,7 +188,7 @@ mod tests {
         let mut any = false;
         for y in 0..height {
             let row = &pixels[(y * width * 4) as usize..((y + 1) * width * 4) as usize];
-            if row.chunks_exact(4).any(|px| px[3] > 0) {
+            if row.as_chunks::<4>().0.iter().any(|px| px[3] > 0) {
                 any = true;
                 top = top.min(y);
                 bottom = bottom.max(y);
@@ -258,7 +258,7 @@ mod tests {
             rasterize_cluster_alpha(&font, cluster, 28.0, 28, 28, descent_px(&font, 28.0), true);
         let px = px.expect("ZWJ woman+microscope must rasterize via CTLine");
         assert_eq!(px.len(), 28 * 28 * 4, "color cluster = 4 B/px RGBA");
-        let ink = px.chunks_exact(4).filter(|p| p[3] > 0).count();
+        let ink = px.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
         assert!(ink > 50, "ZWJ emoji sequence must have ink, got {ink}");
     }
 
@@ -289,7 +289,7 @@ mod tests {
         let px =
             rasterize_cluster_alpha(&font, cluster, 28.0, 28, 28, descent_px(&font, 28.0), true);
         let px = px.expect("flag CN must rasterize via CTLine");
-        let ink = px.chunks_exact(4).filter(|p| p[3] > 0).count();
+        let ink = px.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
         assert!(ink > 50, "flag pair must have ink, got {ink}");
     }
 
@@ -302,7 +302,7 @@ mod tests {
         let px =
             rasterize_cluster_alpha(&font, cluster, 28.0, 28, 28, descent_px(&font, 28.0), true);
         let px = px.expect("woman+skin tone must rasterize via CTLine");
-        let ink = px.chunks_exact(4).filter(|p| p[3] > 0).count();
+        let ink = px.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
         assert!(ink > 50, "skin tone cluster must have ink, got {ink}");
     }
 

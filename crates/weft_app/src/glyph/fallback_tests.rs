@@ -35,14 +35,14 @@ fn blind_char_resolves_through_script_fallback_pool() {
         atlas
             .symbol_font
             .as_ref()
-            .map_or(true, |f| f.glyph_for_char(ch).is_none()),
+            .is_none_or(|f| f.glyph_for_char(ch).is_none()),
         "fact precondition: Apple Symbols lacks U+31F0"
     );
     assert!(
         atlas
             .menlo_font
             .as_ref()
-            .map_or(true, |f| f.glyph_for_char(ch).is_none()),
+            .is_none_or(|f| f.glyph_for_char(ch).is_none()),
         "fact precondition: Menlo lacks U+31F0"
     );
 

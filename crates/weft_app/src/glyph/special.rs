@@ -368,8 +368,8 @@ mod tests {
     fn adjacent_corners_share_exact_edge_pixels() {
         let left = rasterize('┌', 8, 16).unwrap();
         let right = rasterize('┐', 8, 16).unwrap();
-        assert!(left.chunks_exact(8).any(|row| row[7] == u8::MAX));
-        assert!(right.chunks_exact(8).any(|row| row[0] == u8::MAX));
+        assert!(left.as_chunks::<8>().0.iter().any(|row| row[7] == u8::MAX));
+        assert!(right.as_chunks::<8>().0.iter().any(|row| row[0] == u8::MAX));
     }
 
     #[test]

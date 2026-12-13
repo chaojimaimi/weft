@@ -275,10 +275,10 @@ impl Index {
     ) -> Option<impl Iterator<Item = GraphemeInfo> + '_> {
         let runs = self.grapheme_runs_for_row(row_idx)?;
 
-        Some(runs.iter().flat_map(|run| {
-            // MSRV 1.75: `std::iter::repeat_n` (1.82) is not available.
-            std::iter::repeat(run.info).take(run.count.get() as usize)
-        }))
+        Some(
+            runs.iter()
+                .flat_map(|run| std::iter::repeat_n(run.info, run.count.get() as usize)),
+        )
     }
 }
 

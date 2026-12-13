@@ -195,8 +195,10 @@ fn mapped_serve_moves_only_vertex_positions_bit_exactly() {
     );
     const VERTEX_FLOATS: usize = 12;
     for (vi, (v, b)) in out
-        .chunks_exact(VERTEX_FLOATS)
-        .zip(stream.chunks_exact(VERTEX_FLOATS))
+        .as_chunks::<VERTEX_FLOATS>()
+        .0
+        .iter()
+        .zip(stream.as_chunks::<VERTEX_FLOATS>().0.iter())
         .enumerate()
     {
         for (k, (m, o)) in v[2..].iter().zip(b[2..].iter()).enumerate() {

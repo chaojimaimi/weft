@@ -52,7 +52,7 @@ fn long_line_payload() -> Vec<u8> {
         let prefix = format!("{:08}", i);
         let fill = LONG_LINE_BYTES - 1 - prefix.len();
         buf.extend_from_slice(prefix.as_bytes());
-        buf.extend(std::iter::repeat(b'x').take(fill));
+        buf.extend(std::iter::repeat_n(b'x', fill));
         buf.push(b'\n');
     }
     buf

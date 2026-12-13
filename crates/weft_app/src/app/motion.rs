@@ -131,7 +131,7 @@ pub(crate) const SIDEBAR_CLOSE_DUR: Duration = Duration::from_millis(150);
 /// unit-tested without App state.
 pub(crate) fn should_apply(now: Instant, last: Option<Instant>, finished: bool) -> bool {
     finished
-        || last.map_or(true, |stamp| {
+        || last.is_none_or(|stamp| {
             now.saturating_duration_since(stamp) >= crate::effect::RESIZE_COMMIT_MIN_INTERVAL
         })
 }

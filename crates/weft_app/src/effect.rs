@@ -208,12 +208,8 @@ impl PendingPaneResize {
     /// `saturating_duration_since` keeps a `now` earlier than the stamp
     /// (synthetic test clocks) from panicking.
     fn commit_due(&self, now: Instant) -> bool {
-        // map_or(true, ...) instead of `is_none_or`: MSRV is 1.75
-        // (Cargo.toml), is_none_or only stabilized in 1.82 — same precedent
-        // as theme_import.rs.
-        self.last_resize_commit.map_or(true, |stamp| {
-            now.saturating_duration_since(stamp) >= RESIZE_COMMIT_MIN_INTERVAL
-        })
+        self.last_resize_commit
+            .is_none_or(|stamp| now.saturating_duration_since(stamp) >= RESIZE_COMMIT_MIN_INTERVAL)
     }
 
     #[cfg(test)]

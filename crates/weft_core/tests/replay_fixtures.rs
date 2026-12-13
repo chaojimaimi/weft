@@ -286,7 +286,7 @@ fn fixture_apc_large_payload_no_panic() {
     // Graphics image chunk. vte should discard all bytes without panic.
     let mut bytes = Vec::with_capacity(256 * 1024 + 4);
     bytes.extend_from_slice(b"\x1b_G a=T;");
-    bytes.extend(std::iter::repeat(b'X').take(256 * 1024));
+    bytes.extend(std::iter::repeat_n(b'X', 256 * 1024));
     bytes.extend_from_slice(b"\x1b\\");
     t.process(&bytes);
 

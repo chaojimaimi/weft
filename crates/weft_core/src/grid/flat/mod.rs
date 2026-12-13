@@ -366,7 +366,7 @@ impl FlatStorage {
             for _ in 0..run.count.get() {
                 let end = base + off + run.info.utf8_bytes.get() as usize;
                 let text = std::str::from_utf8(self.content[base + off..end].as_bytes()).ok();
-                let is_blank = text.map_or(true, |s| {
+                let is_blank = text.is_none_or(|s| {
                     let mut chars = s.chars();
                     matches!(chars.next(), Some(' ')) && chars.next().is_none()
                 });

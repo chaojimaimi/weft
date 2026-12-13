@@ -264,7 +264,7 @@ pub(crate) fn scale_vertex_alpha(vertices: &mut [f32], reveal: f32) {
     if reveal >= 1.0 {
         return;
     }
-    for v in vertices.chunks_exact_mut(12) {
+    for v in vertices.as_chunks_mut::<12>().0 {
         // rust-reviewer P2-1: the color-emoji sentinel (fg alpha 2.0, the
         // shader's `> 1.5` color-atlas route) must NEVER be scaled below
         // 1.5 — a masked emoji renders black. Remap the sentinel within its

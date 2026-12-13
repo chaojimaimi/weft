@@ -79,9 +79,7 @@ impl Grid {
         if viewport_row >= self.num_rows {
             return None;
         }
-        if !viewport_owned.map_or(true, |owned| {
-            owned.get(viewport_row).copied().unwrap_or(false)
-        }) {
+        if !viewport_owned.is_none_or(|owned| owned.get(viewport_row).copied().unwrap_or(false)) {
             return None;
         }
         // PLAN_v11217 §3.5 (T4): same derived budget as the snapshot builder.
@@ -92,7 +90,7 @@ impl Grid {
         // the flat runs — the per-row `Row` materialization dominated this
         // replay (it walks every retained row per drag-anchor query).
         for index in scrollback_start..self.scrollback.len() {
-            if !scrollback_owned.map_or(true, |owned| owned.get(index).copied().unwrap_or(false)) {
+            if !scrollback_owned.is_none_or(|owned| owned.get(index).copied().unwrap_or(false)) {
                 continue;
             }
             let Some(row_len) = self.scrollback.row_snapshot_text_len(index) else {
@@ -108,7 +106,7 @@ impl Grid {
         for index in viewport_start..=viewport_row {
             // Intermediate viewport rows are filtered by the ownership mask
             // exactly like the snapshot builder's `filter` before the walk.
-            if !viewport_owned.map_or(true, |owned| owned.get(index).copied().unwrap_or(false)) {
+            if !viewport_owned.is_none_or(|owned| owned.get(index).copied().unwrap_or(false)) {
                 continue;
             }
             let row = self.viewport.get(index)?;

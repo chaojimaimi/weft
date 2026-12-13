@@ -75,7 +75,11 @@ pub(super) fn block_surface_color(
     let mut color = blend(
         colors.background,
         colors.foreground,
-        if block_id.0 % 2 == 0 { 0.024 } else { 0.014 },
+        if block_id.0.is_multiple_of(2) {
+            0.024
+        } else {
+            0.014
+        },
     );
     // PLAN_v1.13.16: 只有 Error 混 error tint、Warning 混 warning tint;
     // Cancelled(130/141)与 Success 一样保持中性斑马底,不混任何 tint。
