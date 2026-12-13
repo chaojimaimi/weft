@@ -15,16 +15,18 @@ pub(crate) fn install_runtime_diagnostics() {
     if let Some(parent) = log_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+    // v1.20.14 (audit round-1 ⑤): harden BEFORE the rotation — rename(2)
+    // keeps the inode's permissions, so hardening first is what makes the
+    // rotated-out generation inherit 0600.
+    let _ = weft_core::harden_private_file(&log_path);
     // v1.12.24: precedes the open — renaming an open handle would write into the rotated file.
     rotate_log_if_huge(&log_path);
     // T15e (PLAN_v11217 §3.10): drop rotated generations past 7 days —
     // v1.12.24's rotation never cleaned them (field residue: 167MB .log.1).
     remove_stale_rotated_log(&log_path);
-    let file = match std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-    {
+    // v1.20.14 (audit round-1 ⑤): append at 0600 — `mode` only applies at
+    // creation, so a stale world-readable weft.log is hardened inside.
+    let file = match weft_core::open_private_append(&log_path) {
         Ok(f) => f,
         Err(_) => {
             // v1.10.6: local-time timestamps even in the stderr fallback.
@@ -70,11 +72,8 @@ fn setup_panic_hook(default_hook: Box<dyn Fn(&std::panic::PanicInfo<'_>) + Send 
         }
         // v1.10.4: append (not truncate) so multiple panics across launches
         // don't overwrite each other's backtrace — essential for dogfood.
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-        {
+        // v1.20.14 (audit round-1 ⑤): append at 0600 like the main log.
+        if let Ok(mut file) = weft_core::open_private_append(&path) {
             use std::io::Write;
             let _ = writeln!(
                 file,
@@ -157,6 +156,18 @@ pub(super) fn remove_stale_rotated_log(log_path: &std::path::Path) {
     if rotated_log_is_stale(mtime, std::time::SystemTime::now()) {
         let _ = std::fs::remove_file(&rotated)
             .map_err(|e| tracing::debug!(error = %e, "stale log.1 removal failed"));
+        return;
+    }
+    // v1.20.14 (review P3): a survivor can predate the 0600 policy — an
+    // older version rotated it out at 0644, and it lingers up to 7 more
+    // days before the stale window reaches it. Best-effort harden it while
+    // we are here; warn-only, the removal behavior above is unchanged.
+    if let Err(e) = weft_core::harden_private_file(&rotated) {
+        tracing::warn!(
+            error = %e,
+            path = %rotated.display(),
+            "could not harden the surviving rotated log to 0600; continuing"
+        );
     }
 }
 
@@ -169,4 +180,51 @@ pub(super) fn rotated_log_is_stale(
     const STALE_ROTATED_LOG_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
     now.duration_since(mtime)
         .is_ok_and(|age| age > STALE_ROTATED_LOG_AGE)
+}
+
+#[cfg(test)]
+mod rotated_hardening_tests {
+    use super::remove_stale_rotated_log;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode_of(path: &std::path::Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// v1.20.14 (review P3): an in-window rotated generation predating the
+    /// 0600 policy (0644 from an older version) must be hardened where it
+    /// stands — it can survive up to 7 more days before the stale window
+    /// reaches it.
+    #[test]
+    fn rotated_log_survivors_are_hardened() {
+        let dir = std::env::temp_dir().join(format!(
+            "weft-rotated-harden-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        let log_path = dir.join("weft.log");
+        let rotated_path = log_path.with_extension("log.1");
+        std::fs::write(&rotated_path, b"generation from an older, 0644 world").unwrap();
+        std::fs::set_permissions(&rotated_path, std::fs::Permissions::from_mode(0o644))
+            .expect("make the survivor 0644");
+
+        // Fresh mtime → inside the 7-day window → the survivor is kept.
+        remove_stale_rotated_log(&log_path);
+
+        assert!(
+            rotated_path.exists(),
+            "an in-window generation must survive"
+        );
+        assert_eq!(
+            mode_of(&rotated_path),
+            0o600,
+            "the surviving generation must be hardened to 0600"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

@@ -421,7 +421,10 @@ impl Terminal {
                                 tracing::info!(
                                     rc = exit_code,
                                     bytes = staged.as_str().len(),
-                                    command = %command,
+                                    // v1.20.14 (audit round-1 ⑤): logs are a
+                                    // persistence sink too — never emit raw
+                                    // credentials from the command line.
+                                    command = %crate::blocks::export::redact_for_export(&command),
                                     "orphan 133;D: synthesizing block from pre-exec staging"
                                 );
                                 self.block_tracker.on_orphan_command_end(

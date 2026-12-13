@@ -501,12 +501,25 @@ impl WorkspaceDocument {
                     );
                 }
             }
+            // v1.20.14 (audit round-1 ⑤): the backup inherits the OLD main
+            // file's mode via rename/copy — a pre-hardening 0644 workspace
+            // would stay group/world readable as `.bak` forever. Best-effort.
+            if let Err(e) = crate::private_file::harden_private_file(&bak) {
+                tracing::warn!(
+                    error = %e,
+                    bak = %bak.display(),
+                    "could not chmod workspace backup to 0600"
+                );
+            }
         }
 
         // Write to temp file in the same directory.
         let tmp = path.with_extension("yaml.tmp");
         {
-            let mut file = std::fs::File::create(&tmp)?;
+            // v1.20.14 (audit round-1 ⑤): 0600 create + harden any stale
+            // `.tmp` left by an older version (`mode` only applies at
+            // creation). The final file inherits this inode via rename.
+            let mut file = crate::private_file::open_private_write(&tmp)?;
             use std::io::Write;
             file.write_all(yaml.as_bytes())?;
             file.sync_all()?;

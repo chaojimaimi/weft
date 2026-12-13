@@ -3,6 +3,35 @@ use tracing::{info, warn};
 use weft_core::blocks::annotations::BlockAnnotation;
 use weft_core::blocks::Block;
 
+/// v1.20.14 (audit round-1 ⑤): the bookmark document for one block. The
+/// block's command and cwd are indexed as persisted text, never as whatever
+/// the caller holds in memory — the safety of this path must not depend on
+/// the coincidence that it happens to read the (already redacted) DB row.
+/// Note and tags are user-authored and stay verbatim. Pure so it is
+/// unit-testable (`App` cannot be built in a test).
+pub(crate) fn bookmark_document(
+    block_id: BlockId,
+    annotation: &BlockAnnotation,
+    block: Option<&Block>,
+) -> weft_core::search::SearchDocument {
+    let (command, cwd) = block
+        .map(weft_core::persistence::redact_command_and_cwd)
+        .unwrap_or_default();
+    let updated_ms = annotation
+        .updated_at
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0);
+    weft_core::search::SearchDocument::from_bookmark(
+        block_id.0,
+        annotation.note.as_deref(),
+        &command,
+        &annotation.tags,
+        cwd.as_deref(),
+        updated_ms,
+    )
+}
+
 impl App {
     pub(super) fn run_annotation_action(&mut self, block_id: Option<BlockId>, action: &str) {
         self.run_annotation_action_with_export(block_id, action, None);
@@ -79,22 +108,7 @@ impl App {
             return;
         };
         let block = self.get_block(block_id);
-        let (command, cwd) = block
-            .map(|block| (block.command.clone(), block.cwd.clone()))
-            .unwrap_or_default();
-        let updated_ms = annotation
-            .updated_at
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis() as i64)
-            .unwrap_or(0);
-        let document = weft_core::search::SearchDocument::from_bookmark(
-            block_id.0,
-            annotation.note.as_deref(),
-            &command,
-            &annotation.tags,
-            cwd.as_deref(),
-            updated_ms,
-        );
+        let document = bookmark_document(block_id, &annotation, block.as_ref());
         if let Err(error) = index.upsert(&document) {
             warn!(%error, "failed to upsert bookmark into search index");
         }
@@ -150,3 +164,9 @@ impl App {
         }
     }
 }
+
+// Tests: #[path] child module (config_controller.rs precedent) — file
+// modules resolve relative #[path] members only via this mount.
+#[cfg(test)]
+#[path = "block_actions_tests.rs"]
+mod tests;

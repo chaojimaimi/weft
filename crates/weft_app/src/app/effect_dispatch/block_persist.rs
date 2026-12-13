@@ -57,10 +57,16 @@ impl crate::App {
             return;
         };
         for block in blocks {
-            if let Err(e) = store.insert(block) {
-                warn!(error = %e, "failed to persist block");
-                continue;
-            }
+            // v1.20.14 (audit round-1 ⑤): `insert` redacts at the storage
+            // boundary and returns the text it wrote — index exactly that,
+            // so the FTS index can never hold what the blocks table doesn't.
+            let written = match store.insert(block) {
+                Ok(written) => written,
+                Err(e) => {
+                    warn!(error = %e, "failed to persist block");
+                    continue;
+                }
+            };
             if let Some(index) = &self.search_index {
                 let started_ms = block
                     .started_at
@@ -69,9 +75,9 @@ impl crate::App {
                     .unwrap_or(0);
                 let document = weft_core::search::SearchDocument::from_block(
                     block.id.0,
-                    &block.command,
-                    block.output.as_ref(),
-                    block.cwd.as_deref(),
+                    &written.command,
+                    &written.output,
+                    written.cwd.as_deref(),
                     started_ms,
                 );
                 if let Err(e) = index.upsert(&document) {

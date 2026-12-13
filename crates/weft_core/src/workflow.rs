@@ -238,6 +238,16 @@ impl WorkflowStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        // v1.20.14 (audit round-1 ⑤): SQLite creates a missing file at 0644
+        // (umask derived) — pre-create it private. Best-effort: warn, never
+        // disable persistence.
+        if let Err(e) = crate::private_file::ensure_private_file(path) {
+            tracing::warn!(
+                error = %e,
+                path = %path.display(),
+                "could not pre-create workflows.db at 0600; continuing"
+            );
+        }
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
         Ok(Self { conn })

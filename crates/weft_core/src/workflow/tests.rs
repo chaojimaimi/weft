@@ -361,3 +361,28 @@ fn yaml_minimal_valid() {
     assert_eq!(found.id, id);
     assert_eq!(found.steps.len(), 1);
 }
+
+// ── v1.20.14 (audit round-1 ⑤): user-data files at 0600 ────────────────
+
+#[test]
+fn workflows_db_is_0600() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::temp_dir().join(format!(
+        "weft-workflow-perm-{}-{}.db",
+        std::process::id(),
+        std::time::SystemTime::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_file(&path);
+    {
+        let store = WorkflowStore::open(&path).expect("open store");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "workflows.db must land at 0600");
+        // The private file still works as a database.
+        store.insert(&wf("perm", "echo", vec![])).unwrap();
+        assert!(store.find_by_name("perm").unwrap().is_some());
+    }
+    let _ = std::fs::remove_file(&path);
+}

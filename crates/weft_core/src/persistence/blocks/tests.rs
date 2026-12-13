@@ -432,3 +432,185 @@ fn observe_beyond_reservation_regrabs_without_colliding() {
     );
     let _ = std::fs::remove_file(&path);
 }
+
+// ── v1.20.14 (audit round-1 ⑤): insert redacts at the storage boundary ──
+
+/// v1.20.14: `insert` writes redacted text and RETURNS it, so the search
+/// index built from the return value can never diverge from the row.
+#[test]
+fn insert_persists_redacted_text() {
+    let store = temp_store();
+    let mut b = block(
+        1,
+        "deploy && DB_PASSWORD=hunter2secret",
+        "Authorization: Bearer abc123def456\nok\n",
+        Some(0),
+    );
+    b.cwd = Some("https://alice:hunter2secret@host/repo".into());
+
+    let written = store.insert(&b).unwrap();
+    assert!(
+        !written.command.contains("hunter2secret"),
+        "returned command must be redacted, got {:?}",
+        written.command
+    );
+    assert!(
+        !written
+            .cwd
+            .as_deref()
+            .unwrap_or("")
+            .contains("hunter2secret"),
+        "returned cwd must be redacted, got {:?}",
+        written.cwd
+    );
+    assert!(
+        !written.output.contains("abc123def456"),
+        "returned output must be redacted, got {:?}",
+        written.output
+    );
+
+    // Read back through the store: the row equals the returned text exactly
+    // (both via get() and via recent(), the index-rebuild source).
+    let stored = store.get(BlockId(1)).unwrap().expect("row present");
+    assert_eq!(stored.command, written.command);
+    assert_eq!(stored.cwd, written.cwd);
+    assert_eq!(stored.output.as_ref(), written.output.as_str());
+    let recent = store.recent(1).unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].command, written.command);
+    assert_eq!(recent[0].cwd, written.cwd);
+    assert_eq!(recent[0].output.as_ref(), written.output.as_str());
+}
+
+/// v1.20.14: OSC 8 link URLs inside `styled_output` carry credentials the
+/// plain output text may not show — they must be redacted in the stored
+/// JSON. Clean URLs keep the byte-identical JSON (no gratuitous rewrite).
+#[test]
+fn insert_redacts_credential_urls_in_styled_links() {
+    let store = temp_store();
+    let mut dirty = block(1, "curl docs", "docs link", Some(0));
+    dirty.styled_output = Some(Arc::new(crate::blocks::StyledOutput {
+        lines: vec![crate::blocks::StyledLine {
+            line: 0,
+            links: vec![crate::blocks::LinkSpan {
+                start: 0,
+                end: 4,
+                url: "https://bob:hunter2secret@example.com".into(),
+            }],
+            ..Default::default()
+        }],
+    }));
+    store.insert(&dirty).unwrap();
+    let json: Option<String> = store
+        .conn
+        .query_row("SELECT styled_output FROM blocks WHERE id = 1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let json = json.expect("styled JSON written");
+    assert!(
+        !json.contains("hunter2secret"),
+        "credential URL must be redacted in stored styled JSON, got {json}"
+    );
+    // The redacted blob still decodes as a valid StyledOutput (renderable).
+    let decoded: crate::blocks::StyledOutput = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        decoded.lines[0].links[0].url,
+        "https://bob:\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}@example.com"
+    );
+    drop(store);
+
+    // Clean URLs: the stored JSON is byte-identical to the plain
+    // serialization of the original (the None short-circuit, no clone).
+    let store = temp_store();
+    let mut clean = block(2, "curl docs", "docs link", Some(0));
+    clean.styled_output = Some(Arc::new(crate::blocks::StyledOutput {
+        lines: vec![crate::blocks::StyledLine {
+            line: 0,
+            links: vec![crate::blocks::LinkSpan {
+                start: 0,
+                end: 4,
+                url: "https://example.com/docs".into(),
+            }],
+            ..Default::default()
+        }],
+    }));
+    let expected =
+        serde_json::to_string(clean.styled_output.as_deref().expect("styled fixture")).unwrap();
+    store.insert(&clean).unwrap();
+    let json: Option<String> = store
+        .conn
+        .query_row("SELECT styled_output FROM blocks WHERE id = 2", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(
+        json.as_deref(),
+        Some(expected.as_str()),
+        "clean styled JSON must survive insert unchanged"
+    );
+}
+
+// ── v1.20.14 (audit round-1 ⑤): user-data files at 0600 ─────────────────
+
+fn unique_db_path(label: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
+        "weft-block-{label}-{}-{}.db",
+        std::process::id(),
+        SystemTime::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_nanos()
+    ))
+}
+
+/// v1.20.14: `blocks.db` (and the `-wal` SQLite derives from it) must not be
+/// group/world readable. WAL existence is timing-dependent (checkpoints),
+/// so the assertion is "0600 whenever present" — the regression this guards
+/// (bundled SQLite 3.54 swap in R1-7) is the sidecars INHERITING the main
+/// file's mode.
+#[test]
+fn blocks_db_and_wal_are_0600() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = unique_db_path("perm");
+    let _ = std::fs::remove_file(&path);
+    let wal = std::path::PathBuf::from(format!("{}-wal", path.display()));
+    let _ = std::fs::remove_file(&wal);
+    {
+        let store = BlockStore::open(&path).expect("open store");
+        store.insert(&block(1, "perm probe", "", Some(0))).unwrap();
+        let db_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(db_mode, 0o600, "blocks.db must land at 0600");
+        if wal.exists() {
+            let wal_mode = std::fs::metadata(&wal).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                wal_mode, 0o600,
+                "blocks.db-wal inherits the main file's 0600"
+            );
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&wal);
+}
+
+/// v1.20.14: databases created by older versions (0644) are hardened the
+/// moment Weft opens them — no re-creation needed, chmod only.
+#[test]
+fn existing_0644_database_is_hardened_on_open() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = unique_db_path("harden");
+    let _ = std::fs::remove_file(&path);
+    std::fs::write(&path, b"").expect("seed empty file");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    {
+        let store = BlockStore::open(&path).expect("open store over 0644 file");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "existing 0644 DB must be hardened on open");
+        // The hardened file still works as a database.
+        store
+            .insert(&block(1, "after harden", "", Some(0)))
+            .unwrap();
+    }
+    let _ = std::fs::remove_file(&path);
+}

@@ -71,6 +71,15 @@ impl AnnotationStore {
         // T15a note: deliberately NOT covered by the WAL size-limit helper
         // (see persistence::apply_wal_limits) — bookmark/note upserts are
         // single-row and rare, orders of magnitude below WAL-bloat scale.
+        // v1.20.14 (audit round-1 ⑤): pre-create the file private before
+        // SQLite would create it at 0644 (best-effort: warn and continue).
+        if let Err(e) = crate::private_file::ensure_private_file(path) {
+            tracing::warn!(
+                error = %e,
+                path = %path.display(),
+                "could not pre-create the database at 0600; continuing"
+            );
+        }
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
         Ok(Self { conn })

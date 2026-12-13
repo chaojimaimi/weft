@@ -150,12 +150,25 @@ impl RecoverySnapshot {
                     );
                 }
             }
+            // v1.20.14 (audit round-1 ⑤): the backup inherits the OLD main
+            // file's mode via rename/copy — a pre-hardening 0644 snapshot
+            // would stay group/world readable as `.bak` forever. Best-effort.
+            if let Err(e) = crate::private_file::harden_private_file(&bak) {
+                tracing::warn!(
+                    error = %e,
+                    bak = %bak.display(),
+                    "could not chmod recovery backup to 0600"
+                );
+            }
         }
 
         // Write to temp file in the same directory.
         let tmp = tmp_path(path);
         {
-            let mut file = std::fs::File::create(&tmp)?;
+            // v1.20.14 (audit round-1 ⑤): 0600 create + harden any stale
+            // `.tmp` left by an older version (`mode` only applies at
+            // creation). The final snapshot inherits this inode via rename.
+            let mut file = crate::private_file::open_private_write(&tmp)?;
             use std::io::Write;
             file.write_all(yaml.as_bytes())?;
             file.sync_all()?;
@@ -671,6 +684,32 @@ mod tests {
 
         // 5. Remove marker (consumed by the detection).
         paths.remove_clean_marker().unwrap();
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// v1.20.14 (audit round-1 ⑤): recovery snapshots hold terminal rows and
+    /// editor drafts — they must land at 0600, and so must the `.bak` the
+    /// atomic-write pattern leaves behind (it inherits the old file's mode).
+    #[test]
+    fn recovery_snapshot_and_backup_are_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = test_tempdir("perm-0600");
+        let paths = RecoveryPaths::new(&tmp);
+        paths.ensure_root().unwrap();
+        let snap_path = paths.snapshot_path();
+
+        // First save: snapshot created at 0600 (no backup exists yet).
+        sample_snapshot(false).save(&snap_path).unwrap();
+        let mode = std::fs::metadata(&snap_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "recovery snapshot must land at 0600");
+
+        // Second save: the previous snapshot becomes the `.bak`.
+        sample_snapshot(false).save(&snap_path).unwrap();
+        let bak = bak_path(&snap_path);
+        assert!(bak.exists(), "second save must leave a .bak behind");
+        let bak_mode = std::fs::metadata(&bak).unwrap().permissions().mode() & 0o777;
+        assert_eq!(bak_mode, 0o600, "recovery backup must land at 0600");
+
         std::fs::remove_dir_all(&tmp).ok();
     }
 }

@@ -2,6 +2,7 @@
 //!
 //! See [`crate::persistence`] for the module-level overview.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -10,6 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use crate::block_id_sequence::{BlockIdPool, ID_RESERVE};
 use crate::blocks::{Block, BlockId};
 use crate::persistence::migrations::{ensure_column, ensure_tabs_active_column};
+use crate::persistence::redact::RedactedBlockText;
 use crate::persistence::{millis_to_system_time, system_time_to_millis, PersistenceError};
 
 /// Upper bound on the JSON-encoded `styled_output` blob we are willing to
@@ -93,6 +95,20 @@ impl BlockStore {
         // VACUUM (review P3a). Existing NONE-mode DBs are recorded below and
         // migrated inside the prune routine — off the startup path.
         let file_existed = path.exists();
+        // v1.20.14 (audit round-1 ⑤): pre-create `blocks.db` at 0600 BEFORE
+        // SQLite opens it — SQLite creates a missing file at 0644 (umask
+        // derived) and its `-wal`/`-shm` sidecars inherit the main file's
+        // mode. MUST stay after the `file_existed` sample above: pre-creating
+        // first would make a fresh DB look "existing" and skip the
+        // auto_vacuum pragma. Best-effort: a failed harden warns but never
+        // disables persistence.
+        if let Err(e) = crate::private_file::ensure_private_file(path) {
+            tracing::warn!(
+                error = %e,
+                path = %path.display(),
+                "could not pre-create blocks.db at 0600; continuing"
+            );
+        }
         let mut conn = Connection::open(path)?;
         if !file_existed {
             // NOTE: the auto_vacuum SET form returns NO row on an empty DB,
@@ -214,10 +230,29 @@ impl BlockStore {
         self.block_id_allocator.clone()
     }
 
-    /// Insert (or replace by id) a single block.
-    pub fn insert(&self, block: &Block) -> Result<(), PersistenceError> {
+    /// Insert (or replace by id) a single block, with every user-text column
+    /// redacted (v1.20.14). Returns the text that was written so the caller
+    /// can index exactly what it persisted.
+    ///
+    /// The redaction rule set is [`RedactedBlockText`]'s (the export rules);
+    /// in-memory blocks are untouched — this only governs what lands in the
+    /// `blocks` table.
+    pub fn insert(&self, block: &Block) -> Result<RedactedBlockText, PersistenceError> {
+        let text = RedactedBlockText::redact(block);
+        // v1.20.14: OSC 8 link URLs are the only user-controlled strings in
+        // `StyledOutput` — redact them before the size filter/serialization
+        // (unchanged order: serialize, then drop over-budget blobs). `None`
+        // from `redact_link_urls` means every URL was already clean: keep
+        // the borrowed original instead of cloning (Cow).
         let styled_output = block
             .styled_output
+            .as_deref()
+            .map(
+                |styled| match crate::persistence::redact::redact_link_urls(styled) {
+                    Some(redacted) => Cow::Owned(redacted),
+                    None => Cow::Borrowed(styled),
+                },
+            )
             .as_deref()
             .and_then(|styled| serde_json::to_string(styled).ok())
             .filter(|json| json.len() <= MAX_STYLED_OUTPUT_JSON_BYTES);
@@ -227,9 +262,9 @@ impl BlockStore {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 block.id.0 as i64,
-                &block.command,
-                block.cwd.as_deref(),
-                block.output.as_ref(),
+                &text.command,
+                text.cwd.as_deref(),
+                text.output.as_str(),
                 styled_output,
                 block.exit_code,
                 system_time_to_millis(block.started_at),
@@ -238,7 +273,7 @@ impl BlockStore {
                 block.screen_origin as i64,
             ],
         )?;
-        Ok(())
+        Ok(text)
     }
 
     /// The most recent `limit` blocks, newest first (by start time, then id).

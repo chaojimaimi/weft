@@ -32,6 +32,9 @@ pub mod tabs;
 
 pub use blocks::BlockStore;
 pub use prune::{run_block_prune, PrunePlan, PruneReport, PruneTerminal};
+// v1.20.14 (audit round-1 ⑤): storage-boundary redaction.
+mod redact;
+pub use redact::{redact_command_and_cwd, RedactedBlockText};
 pub use tabs::{PaneTreeSnapshot, SnapshotPaneNode, TabSnapshot};
 
 use rusqlite::Connection;

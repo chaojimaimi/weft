@@ -288,3 +288,37 @@ fn window_too_large_rejected() {
     let err = WorkspaceDocument::from_yaml(yaml).unwrap_err();
     assert!(matches!(err, WorkspaceError::Validation(_)));
 }
+
+// ── v1.20.14 (audit round-1 ⑤): user-data files at 0600 ────────────────
+
+/// Workspace YAML holds per-project cwd + editor drafts — the file and the
+/// `.bak` the atomic-write pattern leaves behind must both land at 0600.
+#[test]
+fn workspace_yaml_and_backup_are_0600() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!(
+        "weft-workspace-perm-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("workspace.yaml");
+    let doc = sample_doc();
+
+    // First save: file created at 0600 (no backup exists yet).
+    doc.save(&path).unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "workspace yaml must land at 0600");
+
+    // Second save: the previous file becomes the `.bak`.
+    doc.save(&path).unwrap();
+    let bak = path.with_extension("yaml.bak");
+    assert!(bak.exists(), "second save must leave a .bak behind");
+    let bak_mode = std::fs::metadata(&bak).unwrap().permissions().mode() & 0o777;
+    assert_eq!(bak_mode, 0o600, "workspace backup must land at 0600");
+
+    std::fs::remove_dir_all(&dir).ok();
+}

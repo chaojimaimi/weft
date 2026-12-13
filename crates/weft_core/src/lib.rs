@@ -13,6 +13,12 @@ pub mod hyperlink;
 pub mod input;
 pub mod pane_layout;
 pub mod persistence;
+// v1.20.14 (audit round-1 ⑤): private module, re-exported — `weft_app` uses
+// only the four functions below, never the module path.
+mod private_file;
+pub use private_file::{
+    ensure_private_file, harden_private_file, open_private_append, open_private_write,
+};
 pub mod pty;
 pub mod recovery;
 pub mod runbook;
