@@ -214,13 +214,28 @@ pub fn load_resolved_from_path(path: &Path) -> Result<LoadedConfig, ConfigLoadEr
         // an opaque io error.
         ConfigLoadError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     })?;
-    let mut source: Config = toml::from_str(text)?;
+    // v1.20.14 (audit round-1 ①): strict parse first — a valid file pays
+    // nothing. Only on failure do we re-parse tolerantly: prune the
+    // offending keys (one diagnostic each) and deserialize the pruned
+    // table with the same derive. A syntax error (or a pruned table that
+    // still doesn't fit) keeps today's whole-parse error behavior.
+    let (mut source, mut diagnostics) = match toml::from_str::<Config>(text) {
+        Ok(source) => (source, Vec::new()),
+        Err(_) => {
+            let (pruned, invalid_keys) =
+                super::tolerant::parse(text).map_err(ConfigLoadError::Parse)?;
+            (pruned, invalid_keys)
+        }
+    };
     // v1.11.2 X3: normalize before the profile overlay so the stored source
     // view is always in range.
     normalize_scrollback(&mut source);
     // PLAN_v11217 §3.5 (T4): same canonical clamp point for output_cap_mib.
     normalize_blocks(&mut source);
-    let (mut effective, diagnostics) = source.resolve_active_profile()?;
+    let (mut effective, profile_diagnostics) = source.resolve_active_profile()?;
+    // v1.20.14 (audit round-1 ①): the per-key diagnostics share the same
+    // channel as the profile diagnostics (Settings banner + status badge).
+    diagnostics.extend(profile_diagnostics);
     // A profile's [scrollback] override is applied inside
     // resolve_active_profile and can reintroduce an out-of-range value.
     normalize_scrollback(&mut effective);

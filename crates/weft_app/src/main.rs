@@ -322,30 +322,11 @@ impl App {
         // fast subset now + background scan backfill (semantics: path_scan.rs).
         let path_bins = path_scan::startup_path_bins(&proxy);
         performance_probe::report_phase(performance_probe::StartupPhase::PathScan);
-        let config_state = match weft_core::config::load_resolved() {
-            Ok(loaded) => {
-                info!(
-                    theme = %loaded.effective.theme.name,
-                    font = %loaded.effective.font.family,
-                    size = loaded.effective.font.size,
-                    active_profile = ?loaded.effective.active_profile,
-                    fingerprint = loaded.fingerprint,
-                    "config loaded"
-                );
-                ConfigState::from_loaded(loaded, path_bins)
-            }
-            Err(e) => {
-                // Missing file is the common case (fresh install) — log at
-                // debug. Parse / profile errors are louder so the user
-                // knows why their config didn't take effect.
-                if matches!(e, weft_core::config::ConfigLoadError::NoPath) {
-                    tracing::debug!("no config path; using defaults");
-                } else {
-                    tracing::warn!(error = %e, "config load failed; using defaults");
-                }
-                ConfigState::new(Config::default(), path_bins)
-            }
-        };
+        // v1.20.14 (audit round-1 ①): the whole startup policy (log level
+        // choice per load outcome, per-key diagnostics → `config_issues`)
+        // lives in `ConfigState::from_startup_result`, unit-tested there.
+        let config_state =
+            ConfigState::from_startup_result(weft_core::config::load_resolved(), path_bins);
         // v1.11.12 (PLAN_v11112 M-B): config phase boundary — `ConfigState`
         // is fully built here (the PATH scan above is NOT part of it).
         performance_probe::report_phase(performance_probe::StartupPhase::Config);

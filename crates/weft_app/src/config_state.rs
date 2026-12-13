@@ -42,6 +42,12 @@ pub struct ConfigState {
     pub theme_is_dark: bool,
     pub preferred_dark_theme: String,
     pub font_scale: f32,
+    /// v1.20.14 (audit round-1 ①): non-empty when the on-disk config has
+    /// issues the user should know about (keys ignored by the tolerant
+    /// parse, a missing active profile, or a whole-load failure). Rendered
+    /// on the status badge and in the Settings banner; a reload of a fixed
+    /// file recomputes it back to empty (see `set_loaded`).
+    pub config_issues: Vec<String>,
 }
 
 impl ConfigState {
@@ -72,6 +78,7 @@ impl ConfigState {
             theme_is_dark: true,
             preferred_dark_theme,
             font_scale: 1.0,
+            config_issues: Vec::new(),
         }
     }
 
@@ -91,6 +98,15 @@ impl ConfigState {
                     .unwrap_or_else(|| "warp".into())
             };
         let keybindings = effective.keybindings();
+        // v1.20.14 (audit round-1 ①): the loader's diagnostics (keys the
+        // tolerant parse pruned, a missing active profile) become
+        // user-visible issues here instead of being silently dropped like
+        // before.
+        let config_issues = loaded
+            .diagnostics
+            .iter()
+            .map(|d| d.to_string())
+            .collect::<Vec<_>>();
         Self {
             config: effective,
             source_config: Some(loaded.source),
@@ -100,6 +116,7 @@ impl ConfigState {
             theme_is_dark: true,
             preferred_dark_theme,
             font_scale: 1.0,
+            config_issues,
         }
     }
 
@@ -127,6 +144,82 @@ impl ConfigState {
         self.config = loaded.effective;
         self.source_config = Some(loaded.source);
         self.config_fingerprint = loaded.fingerprint;
+        // v1.20.14 (audit round-1 ①): recompute on every apply — reloading a
+        // fixed file must clear the badge, reloading a still-broken file
+        // must refresh the message.
+        self.config_issues = loaded
+            .diagnostics
+            .iter()
+            .map(|d| d.to_string())
+            .collect::<Vec<_>>();
+    }
+
+    /// v1.20.14 (audit round-1 ①): one-line summary for the status badge /
+    /// Settings banner. One issue → the full text; several → the first plus
+    /// a count of the rest, so a very broken file can't flood the badge.
+    pub fn config_issue_message(&self) -> Option<String> {
+        match self.config_issues.as_slice() {
+            [] => None,
+            [only] => Some(format!("Config: {only}")),
+            [first, rest @ ..] => Some(format!("Config: {first} (+{} more)", rest.len())),
+        }
+    }
+
+    /// v1.20.14 (audit round-1 ①): startup config construction, moved out of
+    /// `main.rs` so the whole policy is unit-testable (`App` can't be built
+    /// in tests). Behavior:
+    ///
+    /// - `Ok`, no diagnostics → `from_loaded`, no issues, `info!("config loaded")`.
+    /// - `Ok`, n diagnostics → same plus n issues and one `warn!`.
+    /// - `Err(NoPath)` / `Err(Io(NotFound))` → defaults, no issues, `debug!`
+    ///   (a fresh install has no config file — not worth a `warn!`; the old
+    ///   code warned on a missing file despite its comment saying otherwise).
+    /// - Any other `Err` → defaults, one issue, `warn!` (unchanged).
+    pub fn from_startup_result(
+        result: Result<weft_core::config::LoadedConfig, weft_core::config::ConfigLoadError>,
+        path_bins: Vec<String>,
+    ) -> Self {
+        match result {
+            Ok(loaded) => {
+                tracing::info!(
+                    theme = %loaded.effective.theme.name,
+                    font = %loaded.effective.font.family,
+                    size = loaded.effective.font.size,
+                    active_profile = ?loaded.effective.active_profile,
+                    fingerprint = loaded.fingerprint,
+                    "config loaded"
+                );
+                let state = Self::from_loaded(loaded, path_bins);
+                if !state.config_issues.is_empty() {
+                    tracing::warn!(
+                        count = state.config_issues.len(),
+                        "config file has ignored keys; see the status badge"
+                    );
+                }
+                state
+            }
+            Err(e) => {
+                // Missing file is the common case (fresh install) — log at
+                // debug. Parse / profile errors are louder so the user
+                // knows why their config didn't take effect.
+                let missing_file = match &e {
+                    weft_core::config::ConfigLoadError::NoPath => true,
+                    weft_core::config::ConfigLoadError::Io(io) => {
+                        io.kind() == std::io::ErrorKind::NotFound
+                    }
+                    _ => false,
+                };
+                if missing_file {
+                    tracing::debug!("no config file; using defaults");
+                    Self::new(Config::default(), path_bins)
+                } else {
+                    tracing::warn!(error = %e, "config load failed; using defaults");
+                    let mut state = Self::new(Config::default(), path_bins);
+                    state.config_issues = vec![format!("Config load failed: {e}; using defaults")];
+                    state
+                }
+            }
+        }
     }
 }
 
@@ -213,5 +306,144 @@ mod tests {
         assert_eq!(state.config.font.family, "Reloaded");
         assert_eq!(state.config_fingerprint, 999);
         assert!(state.source_config.is_some());
+    }
+
+    // ── v1.20.14 (audit round-1 ①): config issues ──────────────────────
+
+    /// A `LoadedConfig` carrying `count` `InvalidKey` diagnostics.
+    fn loaded_with_issues(count: usize) -> weft_core::config::LoadedConfig {
+        let source = Config::default();
+        let (effective, _) = source.resolve_active_profile().unwrap();
+        weft_core::config::LoadedConfig {
+            source,
+            effective,
+            fingerprint: 42,
+            diagnostics: (0..count)
+                .map(|i| weft_core::config::ConfigDiagnostic::InvalidKey {
+                    key: format!("font.size{i}"),
+                    message: "invalid type: string \"big\"".into(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn from_loaded_keeps_diagnostics_as_issues() {
+        let state = ConfigState::from_loaded(loaded_with_issues(1), Vec::new());
+        assert_eq!(state.config_issues.len(), 1);
+        let issue = &state.config_issues[0];
+        assert!(
+            issue.contains("font.size0") && issue.contains("using the default"),
+            "issue must carry the diagnostic text: {issue}"
+        );
+    }
+
+    #[test]
+    fn set_loaded_recomputes_issues() {
+        let mut state = ConfigState::from_loaded(loaded_with_issues(1), Vec::new());
+        assert_eq!(state.config_issues.len(), 1);
+        // A reload of a fixed file (no diagnostics) must clear the issues.
+        let source = Config::default();
+        let (effective, _) = source.resolve_active_profile().unwrap();
+        state.set_loaded(weft_core::config::LoadedConfig {
+            source,
+            effective,
+            fingerprint: 43,
+            diagnostics: Vec::new(),
+        });
+        assert!(
+            state.config_issues.is_empty(),
+            "issues must be recomputed to empty: {:?}",
+            state.config_issues
+        );
+    }
+
+    #[test]
+    fn startup_missing_file_has_no_issue() {
+        // A missing file (fresh install) is quiet: defaults, no issue.
+        let err = weft_core::config::ConfigLoadError::Io(std::io::Error::from(
+            std::io::ErrorKind::NotFound,
+        ));
+        let state = ConfigState::from_startup_result(Err(err), vec!["sh".into()]);
+        assert!(state.config_issues.is_empty());
+        assert!(state.source_config.is_none(), "no source on a failed load");
+        assert_eq!(state.path_bins, ["sh"]);
+        // NoPath (HOME and XDG both unset) lands on the same quiet path.
+        let state = ConfigState::from_startup_result(
+            Err(weft_core::config::ConfigLoadError::NoPath),
+            Vec::new(),
+        );
+        assert!(state.config_issues.is_empty());
+        assert!(state.source_config.is_none());
+    }
+
+    #[test]
+    fn startup_parse_error_reports_issue_and_defaults() {
+        // Build a genuine Parse error without a direct toml dependency in
+        // this crate: the loader maps a syntax-broken file to
+        // `ConfigLoadError::Parse`.
+        let path = std::env::temp_dir().join(format!(
+            "weft-config-state-parse-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::UNIX_EPOCH
+                .elapsed()
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(&path, "not = valid = toml").unwrap();
+        let err = weft_core::config::load_resolved_from_path(&path).unwrap_err();
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(err, weft_core::config::ConfigLoadError::Parse(_)));
+        let state = ConfigState::from_startup_result(Err(err), Vec::new());
+        assert_eq!(state.config_issues.len(), 1);
+        let issue = &state.config_issues[0];
+        assert!(
+            issue.starts_with("Config load failed: ") && issue.ends_with("; using defaults"),
+            "issue must wrap the load error: {issue}"
+        );
+        // Defaults are in force.
+        assert!(state.source_config.is_none());
+        assert_eq!(
+            state.config.font.family,
+            weft_core::config::FontConfig::default().family
+        );
+    }
+
+    #[test]
+    fn startup_partial_config_keeps_valid_keys_and_reports() {
+        let mut source = Config::default();
+        source.font.family = "Kept-Mono".into();
+        let (effective, _) = source.resolve_active_profile().unwrap();
+        let loaded = weft_core::config::LoadedConfig {
+            source: source.clone(),
+            effective,
+            fingerprint: 7,
+            diagnostics: vec![weft_core::config::ConfigDiagnostic::InvalidKey {
+                key: "font.size".into(),
+                message: "invalid type: string \"big\"".into(),
+            }],
+        };
+        let state = ConfigState::from_startup_result(Ok(loaded), Vec::new());
+        // The valid key is in force and the load still counts as a source.
+        assert_eq!(state.config.font.family, "Kept-Mono");
+        assert!(state.source_config.is_some());
+        assert_eq!(state.config_issues.len(), 1);
+    }
+
+    #[test]
+    fn issue_message_counts_the_rest() {
+        let mut state = ConfigState::new(Config::default(), Vec::new());
+        assert_eq!(state.config_issue_message(), None);
+        state.config_issues = vec!["only issue".into()];
+        assert_eq!(
+            state.config_issue_message(),
+            Some("Config: only issue".to_string())
+        );
+        state.config_issues = vec!["first".into(), "second".into(), "third".into()];
+        assert_eq!(
+            state.config_issue_message(),
+            Some("Config: first (+2 more)".to_string())
+        );
     }
 }

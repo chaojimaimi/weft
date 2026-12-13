@@ -107,14 +107,19 @@ fn load_resolved_reserved_profile_name_is_error() {
 }
 
 #[test]
-fn load_resolved_unknown_profile_field_is_error() {
+fn load_resolved_unknown_profile_field_is_diagnostic() {
     let path = tmp("unknown-field");
     let _ = std::fs::remove_file(&path);
-    // `ai` is not a valid profile section.
+    // `ai` is not a valid profile section. v1.20.14 (audit round-1 ①):
+    // deny_unknown_fields no longer fails the whole load — the bad field
+    // is pruned with one diagnostic and the rest of the file applies.
     std::fs::write(&path, "[profiles.work.ai]\nprovider = \"x\"\n").unwrap();
-    let err = load_resolved_from_path(&path).unwrap_err();
-    // deny_unknown_fields produces a toml de error.
-    assert!(matches!(err, ConfigLoadError::Parse(_)));
+    let loaded = load_resolved_from_path(&path).unwrap();
+    assert_eq!(loaded.diagnostics.len(), 1);
+    match &loaded.diagnostics[0] {
+        ConfigDiagnostic::InvalidKey { key, .. } => assert_eq!(key, "profiles.work.ai"),
+        other => panic!("expected InvalidKey diagnostic, got {other:?}"),
+    }
     let _ = std::fs::remove_file(&path);
 }
 
@@ -326,13 +331,19 @@ fn blocks_history_prune_defaults_are_not_persisted() {
 /// `recovery = "auto"` must survive a save → reload cycle, and an
 /// all-default `[session]` must not gain a `recovery` key on save
 /// (non-default-only write contract, blocks/clipboard precedent).
+///
+/// The final leg asserts the v1.20.14 tolerant-loader behavior: a
+/// `[profiles.x.session]` section (unknown profile field) is pruned with
+/// one diagnostic instead of failing the whole parse.
 #[test]
 fn session_recovery_round_trips_through_save_and_profile() {
     let path = tmp("session-roundtrip");
     let _ = std::fs::remove_file(&path);
-    // A `[profiles.x.session]` section is a schema error (ProfileConfig
-    // has no session field — global-only like [ai]), so the profile leg
-    // of this test only asserts the parse rejection below.
+    // A `[profiles.x.session]` section is an unknown profile field
+    // (ProfileConfig has no session field — global-only like [ai]).
+    // v1.20.14 (audit round-1 ①): the tolerant loader prunes it with a
+    // diagnostic instead of failing the whole parse, so the profile leg
+    // of this test asserts that diagnostic below.
     let cfg_only = "[session]\nrecovery = \"auto\"\n";
     std::fs::write(&path, cfg_only).unwrap();
     let loaded = load_resolved_from_path(&path).unwrap();
@@ -371,11 +382,28 @@ fn session_recovery_round_trips_through_save_and_profile() {
     );
     let _ = std::fs::remove_file(&path3);
 
-    // `[profiles.x.session]` is rejected by deny_unknown_fields.
-    let path4 = tmp("session-profile-reject");
+    // v1.20.14 (audit round-1 ①): `[profiles.x.session]` is pruned by the
+    // tolerant loader — deny_unknown_fields now only fails the ISOLATED
+    // parse — and recorded as one diagnostic. The global `[session]`
+    // section stays untouched at its default.
+    let path4 = tmp("session-profile-diagnostic");
     let _ = std::fs::remove_file(&path4);
     std::fs::write(&path4, "[profiles.work.session]\nrecovery = \"auto\"\n").unwrap();
-    assert!(load_resolved_from_path(&path4).is_err());
+    let profile_loaded = load_resolved_from_path(&path4).unwrap();
+    assert_eq!(profile_loaded.diagnostics.len(), 1);
+    match &profile_loaded.diagnostics[0] {
+        ConfigDiagnostic::InvalidKey { key, .. } => assert_eq!(key, "profiles.work.session"),
+        other => panic!("expected InvalidKey diagnostic, got {other:?}"),
+    }
+    assert_eq!(
+        profile_loaded.source.session.recovery,
+        crate::config::RecoveryMode::Ask,
+        "session is global-only; the pruned profile section must not leak"
+    );
+    assert_eq!(
+        profile_loaded.effective.session.recovery,
+        crate::config::RecoveryMode::Ask
+    );
     let _ = std::fs::remove_file(&path4);
 }
 

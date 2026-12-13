@@ -47,6 +47,9 @@ mod save;
 mod sections;
 mod theme;
 mod theme_import;
+// v1.20.14 (audit round-1 ①): per-key tolerant re-parse, used by `io`
+// when the strict parse fails.
+mod tolerant;
 mod transfer;
 
 use std::collections::{BTreeMap, HashMap};
@@ -235,6 +238,9 @@ impl Config {
         KeyBindings::from_overrides(&self.keybindings)
     }
 }
+
+#[cfg(test)]
+mod tolerant_tests;
 
 #[cfg(test)]
 #[path = "tests.rs"]

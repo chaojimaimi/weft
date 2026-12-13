@@ -26,6 +26,8 @@ impl App {
     pub(super) fn open_settings(&mut self) {
         self.settings.open_from(&self.config_state.config);
         self.refresh_settings_validation();
+        // v1.20.14: re-inject file-level issues (open_from cleared the banner); field errors win.
+        self.show_config_issues_in_settings();
     }
 
     /// v1.5.1: `pub(super)` so `profiles_controller` can call this after a

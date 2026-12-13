@@ -319,6 +319,10 @@ impl ApplicationHandler<AppEvent> for App {
         self.spawn_pty(init_rows, init_cols);
         self.window = Some(window);
         self.renderer = Some(renderer);
+        // v1.20.14 (audit round-1 ①): the renderer just came into existence,
+        // so the startup config-issue badge can finally be shown (earlier
+        // calls were no-ops — there was no renderer to draw it).
+        self.surface_config_issues();
         // v1.11.12 (PLAN_v11112 M-B): window/pane phase boundary.
         performance_probe::report_phase(performance_probe::StartupPhase::WindowPane);
 

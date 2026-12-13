@@ -3571,9 +3571,11 @@ fn update_section_defaults_to_daily() {
 
 #[test]
 fn update_check_illegal_value_fails_whole_parse() {
-    // Existing convention (plan §WP2): a bad value fails the whole config
-    // parse; `Config::load` then falls back to defaults + warn. Deliberately
-    // NOT the never-fail `Osc52Mode::parse` style.
+    // v1.20.14 (audit round-1 ①): per-key tolerance lives in the LOADER
+    // (`config::io` → `tolerant.rs` prunes the key with a diagnostic); the
+    // serde derive itself stays strict — a bad value must still fail a
+    // bare `toml::from_str` (the import/export validator relies on that).
+    // Deliberately NOT the never-fail `Osc52Mode::parse` style.
     let parsed: Result<Config, _> = toml::from_str("[update]\ncheck = \"hourly\"\n");
     assert!(
         parsed.is_err(),

@@ -251,6 +251,11 @@ pub enum ConfigDiagnostic {
     /// `active_profile = "x"` but no `[profiles.x]` exists. We fall back
     /// to base and continue.
     MissingActiveProfile(String),
+    /// v1.20.14 (audit round-1 ①): one key failed the tolerant re-parse and
+    /// was dropped (`config::io` → `tolerant.rs`). The rest of the file
+    /// still applies; `message` is the serde error's leading clause
+    /// (truncated at `", expected"` — the tail is noise on a badge).
+    InvalidKey { key: String, message: String },
 }
 
 impl std::fmt::Display for ConfigDiagnostic {
@@ -258,6 +263,12 @@ impl std::fmt::Display for ConfigDiagnostic {
         match self {
             Self::MissingActiveProfile(name) => {
                 write!(f, "active profile {:?} not found; using base config", name)
+            }
+            Self::InvalidKey { key, message } => {
+                write!(
+                    f,
+                    "config key `{key}` ignored: {message} (using the default)"
+                )
             }
         }
     }

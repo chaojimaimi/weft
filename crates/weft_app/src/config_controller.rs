@@ -322,6 +322,10 @@ impl App {
                 // healthy. Also clears the status badge so a stale
                 // "Config reload failed" doesn't linger after recovery.
                 self.clear_config_error();
+                // v1.20.14 (audit round-1 ①): re-surface whatever the fresh
+                // load still reports — a fixed file clears the badge (issues
+                // recomputed empty), a still-broken file refreshes it.
+                self.surface_config_issues();
                 info!(fingerprint, "config reloaded");
             }
         }

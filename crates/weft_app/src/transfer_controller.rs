@@ -154,4 +154,24 @@ impl App {
             self.request_redraw();
         }
     }
+
+    /// v1.20.14 (audit round-1 ①): put the current config-file issues on
+    /// the status badge. Called once the renderer exists at startup, and
+    /// after every applied reload — `set_loaded` recomputed the issues, so
+    /// a reload of a fixed file makes this a no-op (nothing to surface).
+    pub(super) fn surface_config_issues(&mut self) {
+        if let Some(message) = self.config_state.config_issue_message() {
+            self.surface_config_error(&message);
+        }
+    }
+
+    /// v1.20.14 (audit round-1 ①): the Settings banner is cleared on open
+    /// (`SettingsState::open_from`), so the file-level issues are
+    /// re-injected here. Field validation errors win (a banner they wrote
+    /// is not overwritten).
+    pub(super) fn show_config_issues_in_settings(&mut self) {
+        if self.settings.error.is_none() {
+            self.settings.error = self.config_state.config_issue_message();
+        }
+    }
 }
