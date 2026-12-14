@@ -52,6 +52,28 @@ pub fn ensure_private_file(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// `ensure_private_file` plus its SQLite sidecars: a stale `-wal`/`-shm`
+/// created while the main file was still 0644 keeps that mode forever —
+/// SQLite inherits the main file's mode at sidecar-creation time and never
+/// revisits it. Best-effort, like everything here.
+pub fn ensure_private_database(path: &Path) -> std::io::Result<()> {
+    ensure_private_file(path)?;
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        // A missing sidecar hardens as a no-op Ok — naturally idempotent.
+        // Warn-only: a failed sidecar chmod must never disable persistence.
+        if let Err(e) = harden_private_file(Path::new(&sidecar)) {
+            tracing::warn!(
+                error = %e,
+                path = %sidecar.display(),
+                "could not harden the SQLite sidecar to 0600; continuing"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Open `path` for writing (create or truncate) at 0600. `mode` only
 /// applies at creation, so a stale 0644 file from an older version is
 /// hardened first — a no-op for files that are already private.
@@ -176,6 +198,40 @@ mod tests {
             "harden must never chmod a directory — stripping the execute bit breaks traversal"
         );
         assert!(target.is_dir(), "the directory must survive untouched");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// v1.20.14 (GUI acceptance gap 2): SQLite inherits the main file's mode
+    /// at sidecar-creation time and never revisits it, so `-wal`/`-shm`
+    /// files predating the 0600 policy stay 0644 forever. The database
+    /// helper must harden all three. (Non-empty sidecar bytes: a ZERO-length
+    /// sidecar gets fchmod-ed to the main file's mode by SQLite itself, so
+    /// an end-to-end fixture can't discriminate — this unit test can.)
+    #[test]
+    fn stale_sqlite_sidecars_are_hardened_by_ensure_private_database() {
+        let dir = scratch_dir("db-sidecars");
+        let db = dir.join("blocks.db");
+        let wal = dir.join("blocks.db-wal");
+        let shm = dir.join("blocks.db-shm");
+        // Non-empty leftovers: what a real stale sidecar looks like.
+        std::fs::write(&wal, b"stale wal frames").unwrap();
+        std::fs::write(&shm, b"stale shm index").unwrap();
+        std::fs::write(&db, b"").unwrap();
+        for path in [&db, &wal, &shm] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
+                .expect("seed 0644");
+        }
+
+        ensure_private_database(&db).expect("database hardening is not an error");
+
+        for (path, name) in [(&db, "blocks.db"), (&wal, "-wal"), (&shm, "-shm")] {
+            assert_eq!(
+                mode_of(path),
+                0o600,
+                "{name} predating the 0600 policy must be hardened"
+            );
+        }
 
         std::fs::remove_dir_all(&dir).ok();
     }

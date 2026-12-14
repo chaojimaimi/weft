@@ -15,10 +15,10 @@ pub(crate) fn install_runtime_diagnostics() {
     if let Some(parent) = log_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    // v1.20.14 (audit round-1 ⑤): harden BEFORE the rotation — rename(2)
-    // keeps the inode's permissions, so hardening first is what makes the
-    // rotated-out generation inherit 0600.
-    let _ = weft_core::harden_private_file(&log_path);
+    harden_log_files(
+        &log_path,
+        &panic_log_path(std::env::var_os("HOME").as_deref()),
+    );
     // v1.12.24: precedes the open — renaming an open handle would write into the rotated file.
     rotate_log_if_huge(&log_path);
     // T15e (PLAN_v11217 §3.10): drop rotated generations past 7 days —
@@ -113,6 +113,36 @@ pub(super) fn panic_log_path(home: Option<&std::ffi::OsStr>) -> std::path::PathB
         .join("Library/Logs/Weft/panic.log")
 }
 
+/// Harden both startup log files where they stand. Factored out of
+/// `install_runtime_diagnostics` (which itself is untestable — global
+/// tracing side effects) so the stale-file behavior has a unit test.
+///
+/// v1.20.14 (GUI acceptance gap 1): only `weft.log` was hardened at
+/// startup; `panic.log` was touched solely by the panic hook, so a 0644
+/// panic.log left by an older version stayed world-readable until the
+/// first real panic — and a panic backtrace is exactly the kind of
+/// content (paths, environment detail) that must not be readable.
+fn harden_log_files(log_path: &std::path::Path, panic_path: &std::path::Path) {
+    // v1.20.14 (audit round-1 ⑤): harden BEFORE the rotation — rename(2)
+    // keeps the inode's permissions, so hardening first is what makes the
+    // rotated-out generation inherit 0600. Warn on failure like every other
+    // harden site — a silent no-op here costs field diagnosis real time.
+    if let Err(e) = weft_core::harden_private_file(log_path) {
+        tracing::warn!(
+            error = %e,
+            path = %log_path.display(),
+            "could not harden the log file to 0600"
+        );
+    }
+    if let Err(e) = weft_core::harden_private_file(panic_path) {
+        tracing::warn!(
+            error = %e,
+            path = %panic_path.display(),
+            "could not harden the panic log to 0600"
+        );
+    }
+}
+
 /// v1.10.4: runtime tracing log path under the macOS-standard location.
 /// Falls back to `/tmp/weft.log` only when `$HOME` is unavailable.
 fn runtime_log_path(home: Option<&std::ffi::OsStr>) -> std::path::PathBuf {
@@ -184,7 +214,7 @@ pub(super) fn rotated_log_is_stale(
 
 #[cfg(test)]
 mod rotated_hardening_tests {
-    use super::remove_stale_rotated_log;
+    use super::{harden_log_files, remove_stale_rotated_log};
     use std::os::unix::fs::PermissionsExt;
 
     fn mode_of(path: &std::path::Path) -> u32 {
@@ -224,6 +254,45 @@ mod rotated_hardening_tests {
             0o600,
             "the surviving generation must be hardened to 0600"
         );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// v1.20.14 (GUI acceptance gap 1): BOTH startup logs harden at startup —
+    /// a stale 0644 panic.log must not wait for a real panic; a missing file
+    /// is neither an error nor created.
+    #[test]
+    fn harden_log_files_hardens_stale_0644_logs() {
+        let dir = std::env::temp_dir().join(format!(
+            "weft-log-harden-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        let log = dir.join("weft.log");
+        let panic_log = dir.join("panic.log");
+        for path in [&log, &panic_log] {
+            std::fs::write(path, b"left by an older, 0644 version").unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
+                .expect("seed 0644");
+        }
+        let missing = dir.join("missing.log");
+        assert!(!missing.exists());
+
+        harden_log_files(&log, &panic_log);
+
+        assert_eq!(mode_of(&log), 0o600, "the runtime log lands at 0600");
+        assert_eq!(
+            mode_of(&panic_log),
+            0o600,
+            "the panic log hardens at startup, not on the first panic"
+        );
+        // A missing path is a silent no-op: no error, no creation.
+        harden_log_files(&log, &missing);
+        assert!(!missing.exists(), "harden must never create the file");
 
         std::fs::remove_dir_all(&dir).ok();
     }

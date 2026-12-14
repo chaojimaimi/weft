@@ -73,7 +73,7 @@ impl AnnotationStore {
         // single-row and rare, orders of magnitude below WAL-bloat scale.
         // v1.20.14 (audit round-1 ⑤): pre-create the file private before
         // SQLite would create it at 0644 (best-effort: warn and continue).
-        if let Err(e) = crate::private_file::ensure_private_file(path) {
+        if let Err(e) = crate::private_file::ensure_private_database(path) {
             tracing::warn!(
                 error = %e,
                 path = %path.display(),

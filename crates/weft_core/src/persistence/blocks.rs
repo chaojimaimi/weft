@@ -102,7 +102,7 @@ impl BlockStore {
         // first would make a fresh DB look "existing" and skip the
         // auto_vacuum pragma. Best-effort: a failed harden warns but never
         // disables persistence.
-        if let Err(e) = crate::private_file::ensure_private_file(path) {
+        if let Err(e) = crate::private_file::ensure_private_database(path) {
             tracing::warn!(
                 error = %e,
                 path = %path.display(),

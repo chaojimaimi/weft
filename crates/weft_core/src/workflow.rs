@@ -241,7 +241,7 @@ impl WorkflowStore {
         // v1.20.14 (audit round-1 ⑤): SQLite creates a missing file at 0644
         // (umask derived) — pre-create it private. Best-effort: warn, never
         // disable persistence.
-        if let Err(e) = crate::private_file::ensure_private_file(path) {
+        if let Err(e) = crate::private_file::ensure_private_database(path) {
             tracing::warn!(
                 error = %e,
                 path = %path.display(),
