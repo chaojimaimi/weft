@@ -70,6 +70,9 @@ impl App {
                                 if let Some(r) = &self.renderer {
                                     t.set_palette(r.theme().palette);
                                     t.set_background_color(r.theme().background);
+                                    // v1.20.17: theme foreground rides the same
+                                    // injection (OSC 10 twin of the background).
+                                    t.set_foreground_color(r.theme().foreground);
                                 }
                             }
                             tab.restore_from_snapshot(snap);
@@ -108,6 +111,9 @@ impl App {
                             if let Some(r) = &self.renderer {
                                 t.set_palette(r.theme().palette);
                                 t.set_background_color(r.theme().background);
+                                // v1.20.17: theme foreground rides the same
+                                // injection (OSC 10 twin of the background).
+                                t.set_foreground_color(r.theme().foreground);
                             }
                         }
                         self.sessions.push_tab(tab);
@@ -180,6 +186,9 @@ impl App {
             if let Some(r) = &self.renderer {
                 t.set_palette(r.theme().palette);
                 t.set_background_color(r.theme().background);
+                // v1.20.17: theme foreground rides the same injection (OSC 10
+                // twin of the background).
+                t.set_foreground_color(r.theme().foreground);
             }
         }
         // v1.20.0 (D10): root-pane overlay injection twin of the terminal-

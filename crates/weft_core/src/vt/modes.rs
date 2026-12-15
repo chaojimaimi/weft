@@ -166,6 +166,45 @@ impl Terminal {
             // we always emitted SGR format, corrupting apps that expected
             // legacy encoding and leaking bytes as visible text (vim `~@k`).
             1006 => self.capabilities.sgr_mouse = set,
+            // v1.20.17 (audit round 2): DECSET 1004 focus reporting. The flag
+            // alone is the whole parser-side contract — the app layer sends
+            // `CSI I`/`CSI O` on window focus transitions while it is set.
+            1004 => self.capabilities.focus_reporting = set,
+            // v1.20.17 (audit round 2): CSI ?1047 — alternate screen WITHOUT
+            // the 1049 cursor save/restore. xterm semantics:
+            //   h on primary  → plain swap (like 47; fresh entry clears nothing)
+            //   h in alt      → clear the alt first, stay (ctlseqs: "clear the
+            //                   screen first if in the Alternate Screen Buffer")
+            //   l in alt      → clear the alt being LEFT (clear here is plaintext
+            //                   in ctlseqs), swap back, release any DEC 2026
+            //                   frame — mirroring the 47|1049 `!set` arm above.
+            // Cursor save/restore belongs to 1048, never here.
+            1047 => {
+                let in_alt = self.capabilities.alt_active;
+                if set && !in_alt {
+                    self.swap_alt(false);
+                } else if set && in_alt {
+                    self.grid.clear_screen_all();
+                } else if !set && in_alt {
+                    self.grid.clear_screen_all();
+                    self.swap_alt(false);
+                    self.synchronized_output_started = None;
+                }
+            }
+            // v1.20.17 (audit round 2): CSI ?1048 = DECSC/DECRC, i.e. the same
+            // grid-local save stack as ESC 7/8 and CSI s/u. Deliberately NOT
+            // `Terminal.saved_cursor` — that slot is the 1049 primary-cursor
+            // stash; letting 1048 write it would clobber the stash while a
+            // 1049 TUI runs (1049l would then restore the alt's home position).
+            // Valid on both screens (xterm); the flag only feeds DECRQM honesty.
+            1048 => {
+                if set {
+                    self.grid.save_cursor();
+                } else {
+                    self.grid.restore_cursor();
+                }
+                self.capabilities.mode_1048_set = set;
+            }
             // SGR pixel-mode (1015) and urxvt-mode (1015): not implemented;
             // apps that request them fall back to our default (SGR-1006 when
             // sgr_mouse, legacy otherwise).

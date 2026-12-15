@@ -174,6 +174,17 @@ pub(in crate::vt) struct CapabilityFlags {
     /// plus the terminal's `on_command_start`); never at 133;A/B/D — the
     /// nested-marker path must not clear the flag mid-interaction (P1-2).
     pub(in crate::vt) interactive_stdin_seen: bool,
+    /// v1.20.17 (audit round 2): DECSET 1004 focus reporting (`CSI ?1004h/l`)
+    /// negotiated by the running app. Focus transitions are window-level
+    /// events, not parser output — the app layer reads this accessor and
+    /// writes `CSI I` / `CSI O` straight to the PTY. RIS resets it via the
+    /// wholesale `capabilities: _` drop in reset.rs (no dedicated arm).
+    pub(in crate::vt) focus_reporting: bool,
+    /// v1.20.17 (audit round 2): whether `CSI ?1048h` (DECSC via DECSLR
+    /// save) is currently SET. Stored because DECRQM must answer honestly —
+    /// "handled but reports 0" is exactly the lie this train removes. 1047
+    /// needs no such field: its state IS `alt_active` (screen-swap mode).
+    pub(in crate::vt) mode_1048_set: bool,
 }
 
 impl Default for CapabilityFlags {
@@ -203,6 +214,8 @@ impl Default for CapabilityFlags {
             pending_screen_split_heads: None,
             synchronized_frame_addressing_seen: false,
             interactive_stdin_seen: false,
+            focus_reporting: false,
+            mode_1048_set: false,
         }
     }
 }
@@ -469,5 +482,8 @@ mod tests {
         assert!(!f.primary_history_view);
         assert!(!f.synchronized_frame_addressing_seen);
         assert!(!f.interactive_stdin_seen);
+        // v1.20.17: the two new negotiation flags start unset.
+        assert!(!f.focus_reporting);
+        assert!(!f.mode_1048_set);
     }
 }

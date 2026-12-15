@@ -56,6 +56,19 @@ impl Terminal {
         self.background_color = color;
     }
 
+    /// v1.20.17 (audit round 2): theme foreground, injected alongside the
+    /// background at every theme application site and answered on OSC 10
+    /// queries (the OSC 11 background twin). Mirrors `set_background_color`.
+    pub fn set_foreground_color(&mut self, color: Color) {
+        self.foreground_color = color;
+    }
+
+    /// The theme foreground answered on OSC 10 queries (`OSC 10` / `OSC 10;?`).
+    #[inline]
+    pub fn foreground_color(&self) -> Color {
+        self.foreground_color
+    }
+
     #[inline]
     pub fn editor(&self) -> &Editor {
         &self.editor
@@ -209,6 +222,14 @@ impl Terminal {
     #[inline]
     pub fn app_cursor_keys(&self) -> bool {
         self.capabilities.app_cursor_keys
+    }
+
+    /// v1.20.17 (audit round 2): whether DECSET 1004 focus reporting is
+    /// negotiated (`CSI ?1004h/l`). The app reads this on window focus
+    /// transitions and writes `focus_report(...)` straight to the pane PTY.
+    #[inline]
+    pub fn focus_reporting(&self) -> bool {
+        self.capabilities.focus_reporting
     }
 
     /// v1.11.4 (PLAN_v1114 §1.1): current kitty keyboard-protocol flags for

@@ -99,6 +99,9 @@ impl App {
             if let Some(r) = &self.renderer {
                 t.set_palette(r.theme().palette);
                 t.set_background_color(r.theme().background);
+                // v1.20.17: theme foreground rides the same injection (OSC 10
+                // twin of the background).
+                t.set_foreground_color(r.theme().foreground);
             }
         }
         info!(tab_idx = idx, "new tab created");
@@ -491,6 +494,8 @@ impl App {
             tab.with_terminal(|t| {
                 t.set_palette(theme.palette);
                 t.set_background_color(theme.background);
+                // v1.20.17: theme foreground rides the same injection.
+                t.set_foreground_color(theme.foreground);
             });
         }
         info!(dark = self.config_state.theme_is_dark, name, "theme cycled");
@@ -510,6 +515,8 @@ impl App {
             tab.with_terminal(|t| {
                 t.set_palette(theme.palette);
                 t.set_background_color(theme.background);
+                // v1.20.17: theme foreground rides the same injection.
+                t.set_foreground_color(theme.foreground);
             });
         }
         self.config_state.theme_is_dark = dark;

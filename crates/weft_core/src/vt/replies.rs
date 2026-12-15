@@ -29,6 +29,21 @@ pub fn kitty_flags_reply(flags: u8) -> Vec<u8> {
     format!("\x1b[?{flags}u").into_bytes()
 }
 
+/// v1.20.17 (audit round 2): DECSET 1004 focus-report event bytes — `CSI I`
+/// on focus gain, `CSI O` on focus loss. These are window-level events, NOT
+/// parser output: the app layer gates on `Terminal::focus_reporting()` and
+/// writes the bytes straight to the pane PTY (`write_sync`), which is why
+/// this builder is `pub` + re-exported from `vt` (the `osc52_read_reply`
+/// precedent — `mod replies` itself is vt-private with no other re-export).
+#[must_use]
+pub fn focus_report(focused: bool) -> &'static [u8] {
+    if focused {
+        b"\x1b[I"
+    } else {
+        b"\x1b[O"
+    }
+}
+
 /// Split an XTGETTCAP request payload into its `;`-separated hex names.
 ///
 /// A name is well-formed iff it is non-empty, even-length, and all ASCII
@@ -329,6 +344,14 @@ mod tests {
         assert_eq!(kitty_flags_reply(1), b"\x1b[?1u");
         assert_eq!(kitty_flags_reply(0b1_1011), b"\x1b[?27u");
         assert!(!kitty_flags_reply(1).contains(&b' '), "no space in answer");
+    }
+
+    /// v1.20.17 (DECSET 1004): focus in/out event bytes are pinned so the
+    /// app-side focus forwarder cannot drift from xterm's `CSI I`/`CSI O`.
+    #[test]
+    fn focus_report_exact_bytes() {
+        assert_eq!(focus_report(true), b"\x1b[I");
+        assert_eq!(focus_report(false), b"\x1b[O");
     }
 
     #[test]

@@ -43,6 +43,9 @@ mod event_replay;
 mod find_component;
 mod find_controller;
 mod find_worker;
+// v1.20.17: window focus-state / DECSET 1004 focus-notification funnel
+// (on_focus_changed verbatim move out of window_event_controller.rs).
+mod focus_controller;
 mod frame_trace;
 mod geometry_controller;
 mod glyph;

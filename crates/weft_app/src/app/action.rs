@@ -259,6 +259,9 @@ impl crate::App {
                             if let Some(r) = self.renderer.as_ref() {
                                 t.set_palette(r.theme().palette);
                                 t.set_background_color(r.theme().background);
+                                // v1.20.17: theme foreground rides the same
+                                // injection (OSC 10 twin of the background).
+                                t.set_foreground_color(r.theme().foreground);
                             }
                         }
                         // v1.3.4: New pane is already forked at the right

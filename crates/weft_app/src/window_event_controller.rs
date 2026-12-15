@@ -491,36 +491,6 @@ impl App {
         self.handle_ime_event(ime_event);
     }
 
-    /// v1.12.27b (P1-04): verbatim move of the `Focused` arm body
-    /// (baseline :530-556).
-    fn on_focus_changed(&mut self, focused: bool) {
-        // v1.11.5 (PLAN_v1115 §M2): focus drives the notification
-        // gate — long commands notify only while the window is out
-        // of focus. Initial state is `true` (see `App::new`).
-        self.window_focused = focused;
-        // v1.11.15 (FIX C, PLAN_v11115_EXIT_RACE_MOUSE_LEAK §3):
-        // winit only delivers ModifiersChanged while this window is
-        // the event target — switching apps mid-press can leave
-        // stale mods behind (the incident's Cb=48 Move+CONTROL
-        // hover report). Reset to the same default InteractionState
-        // constructs with (app_state.rs) on BOTH the gain- and
-        // lose-focus branches; the failure direction is dropping
-        // modifier bits, which is safe.
-        self.interaction.mods = winit::event::Modifiers::default();
-        // Reset blink timer on focus change
-        if focused {
-            self.window_runtime.cursor_blink_on = true;
-            self.window_runtime.cursor_blink_time = std::time::Instant::now();
-        } else {
-            // v1.11.13: switching apps mid-drag (Cmd+Tab) can drop the
-            // mouse release — cancel the drag so the ghost doesn't
-            // stay pinned and future moves aren't swallowed.
-            self.cancel_tab_drag();
-            self.interaction.modal_mouse_capture.suspend_active();
-            self.reset_ime_context("window focus lost");
-        }
-    }
-
     /// PLAN_zoom appendix F-3B: deterministic zoom-window expiry handling,
     /// driven from `about_to_wait`. While the programmatic-zoom window is
     /// hot, re-arm a short `WaitUntil` wake (expiry + 2ms) so the

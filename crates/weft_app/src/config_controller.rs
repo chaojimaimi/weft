@@ -84,12 +84,18 @@ pub(super) fn apply_palette_to_all_panes(
     tabs: &mut [Tab],
     palette: [weft_core::grid::Color; 256],
     background: weft_core::grid::Color,
+    // v1.20.17 (audit round 2): the theme foreground rides the same walk —
+    // OSC 10 queries must answer the theme fg wherever OSC 11 answers the
+    // theme bg, and this walker is the "theme colors reach every pane"
+    // chokepoint.
+    foreground: weft_core::grid::Color,
 ) {
     for tab in tabs.iter_mut() {
         for pane in tab.panes_mut() {
             pane.with_terminal(|t| {
                 t.set_palette(palette);
                 t.set_background_color(background);
+                t.set_foreground_color(foreground);
             });
         }
     }
@@ -381,7 +387,13 @@ impl App {
         // v1.5.0: reseed palette on EVERY pane in EVERY tab, not just the
         // active one. A profile switch must recolor all panes so background
         // panes don't keep the old palette until the user focuses them.
-        apply_palette_to_all_panes(self.sessions.tabs_mut(), theme.palette, theme.background);
+        // v1.20.17: the theme foreground rides the same walk (OSC 10 twin).
+        apply_palette_to_all_panes(
+            self.sessions.tabs_mut(),
+            theme.palette,
+            theme.background,
+            theme.foreground,
+        );
         // v1.0: sync preferred_dark_theme from the freshly loaded config.
         let cfg_name = &config.theme.name;
         if !cfg_name.contains("light") && !cfg_name.is_empty() {

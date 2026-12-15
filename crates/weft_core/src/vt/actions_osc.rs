@@ -66,6 +66,24 @@ impl Terminal {
                     self.respond(format!("\x1b]11;rgb:{r:02x}/{g:02x}/{b:02x}\x1b\\").as_bytes());
                 }
             }
+            "10" => {
+                // v1.20.17 (audit round 2): OSC 10 foreground query — the
+                // OSC 11 background twin. Theme-probing TUIs ask both; being
+                // silent on 10 degrades them the same way silence on 11 did.
+                // Same query/set split: only queries (`OSC 10` / `OSC 10;?`)
+                // are answered; a set request (`OSC 10;rgb:..`) is not
+                // (same backlog scope as OSC 11's set semantics).
+                let is_query =
+                    params.len() == 1 || params.get(1).is_some_and(|p| p.is_empty() || p == b"?");
+                if is_query {
+                    let [r, g, b] = [
+                        self.foreground_color.r,
+                        self.foreground_color.g,
+                        self.foreground_color.b,
+                    ];
+                    self.respond(format!("\x1b]10;rgb:{r:02x}/{g:02x}/{b:02x}\x1b\\").as_bytes());
+                }
+            }
             "7" => {
                 if params.len() > 1 {
                     // VULN-009: same payload cap as the title. A truncated

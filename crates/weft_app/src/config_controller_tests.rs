@@ -358,7 +358,12 @@ fn profile_switch_updates_every_tab_and_pane_palette() {
     };
 
     let tabs: &mut [Tab] = &mut [tab0, tab1];
-    apply_palette_to_all_panes(tabs, new_palette, weft_core::grid::Color::DEFAULT_BG);
+    apply_palette_to_all_panes(
+        tabs,
+        new_palette,
+        weft_core::grid::Color::DEFAULT_BG,
+        weft_core::grid::Color::DEFAULT_FG,
+    );
 
     // Both tabs' panes must have the new palette.
     for (i, tab) in tabs.iter().enumerate() {
@@ -383,7 +388,12 @@ fn apply_palette_skips_panes_without_terminal() {
         b: 0,
         a: 0,
     }; 256];
-    apply_palette_to_all_panes(&mut [tab], palette, weft_core::grid::Color::DEFAULT_BG);
+    apply_palette_to_all_panes(
+        &mut [tab],
+        palette,
+        weft_core::grid::Color::DEFAULT_BG,
+        weft_core::grid::Color::DEFAULT_FG,
+    );
 }
 
 // ── apply_scrollback_to_all_panes ────────────────────────────────
@@ -429,7 +439,12 @@ fn profile_switch_updates_two_tabs_with_four_panes_each() {
         b: 0x56,
         a: 0xFF,
     };
-    apply_palette_to_all_panes(&mut tabs, palette, weft_core::grid::Color::DEFAULT_BG);
+    apply_palette_to_all_panes(
+        &mut tabs,
+        palette,
+        weft_core::grid::Color::DEFAULT_BG,
+        weft_core::grid::Color::DEFAULT_FG,
+    );
     apply_scrollback_to_all_panes(&mut tabs, 4321);
 
     for (tab_index, tab) in tabs.iter_mut().enumerate() {

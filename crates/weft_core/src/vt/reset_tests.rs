@@ -61,6 +61,33 @@ fn ris_keeps_injected_palette_and_background() {
     );
 }
 
+// v1.20.17 (audit round 2): the OSC 10 twin of the background — the injected
+// theme foreground survives RIS, while negotiated capabilities (contrast:
+// DECSET 1004 focus reporting) reset with the wholesale capabilities drop.
+#[test]
+fn ris_keeps_foreground_color() {
+    let mut t = Terminal::new(24, 80);
+    t.set_foreground_color(Color::rgb(0xde, 0xad, 0xbe));
+    t.process(b"\x1b]10;?\x07");
+    assert!(
+        String::from_utf8_lossy(&t.take_response()).contains("rgb:de/ad/be"),
+        "injected foreground must be observable before RIS"
+    );
+
+    t.process(b"\x1bc");
+
+    t.process(b"\x1b]10;?\x07");
+    assert!(
+        String::from_utf8_lossy(&t.take_response()).contains("rgb:de/ad/be"),
+        "injected foreground survives RIS"
+    );
+    // Contrast leg: a negotiated capability does NOT survive.
+    t.process(b"\x1b[?1004h");
+    assert!(t.focus_reporting());
+    t.process(b"\x1bc");
+    assert!(!t.focus_reporting(), "focus reporting resets with RIS");
+}
+
 #[test]
 fn ris_keeps_injected_render_tiers() {
     let mut t = Terminal::new(24, 80);

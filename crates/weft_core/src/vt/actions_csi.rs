@@ -7,6 +7,7 @@ use super::param;
 use super::replies;
 use super::Terminal;
 use crate::grid::CursorStyle;
+use crate::input::MouseProtocol;
 
 impl Terminal {
     pub(super) fn csi_dispatch(
@@ -17,11 +18,48 @@ impl Terminal {
         action: char,
     ) {
         self.suppress_joined_scalar = false;
-        // DECRQM private-mode query; report DEC 2026 synchronized output.
+        // DECRQM private-mode query (`CSI ? <n> $ p`). Reports the real state
+        // of every mode Weft handles — "handled but 0" reads as "not
+        // recognized" and makes TUIs degrade. 0 = not recognized, 1 = set,
+        // 2 = reset, 3 = permanently set (DECAWM).
+        //
+        // Honest-single-value note: xterm keeps 9/1000/1002/1003 as
+        // independent bits (several can be set at once) and 47/1047/1049 as
+        // independent mode bits; weft stores a single mouse protocol and a
+        // single `alt_active`, so at any instant exactly one member of each
+        // family reports 1 and the others 2. That is the honest mapping of
+        // our internal reality — not a fabricated multi-bit view.
         if action == 'p' && intermediates == b"?$" {
+            // DEC 2026 status code for a plain boolean mode.
+            fn mode_status(on: bool) -> u8 {
+                if on {
+                    1
+                } else {
+                    2
+                }
+            }
             for sub in params.iter() {
                 if let &[mode] = sub {
                     let status = match mode {
+                        1 => mode_status(self.capabilities.app_cursor_keys),
+                        6 => mode_status(self.origin_mode),
+                        7 => 3, // DECAWM — auto wrap, always on
+                        9 => mode_status(self.capabilities.mouse_protocol == MouseProtocol::X10),
+                        25 => mode_status(self.cursor_visible),
+                        47 | 1047 | 1049 => mode_status(self.capabilities.alt_active),
+                        1000 => {
+                            mode_status(self.capabilities.mouse_protocol == MouseProtocol::Normal)
+                        }
+                        1002 => mode_status(
+                            self.capabilities.mouse_protocol == MouseProtocol::ButtonEvent,
+                        ),
+                        1003 => {
+                            mode_status(self.capabilities.mouse_protocol == MouseProtocol::AnyEvent)
+                        }
+                        1004 => mode_status(self.capabilities.focus_reporting),
+                        1006 => mode_status(self.capabilities.sgr_mouse),
+                        1048 => mode_status(self.capabilities.mode_1048_set),
+                        2004 => mode_status(self.bracketed_paste),
                         2026 if self.synchronized_output() => 1,
                         2026 => 2,
                         _ => 0,
@@ -240,8 +278,18 @@ impl Terminal {
             'n' => match param(params, 0, 0) {
                 5 => self.respond(b"\x1b[0n"), // terminal OK
                 6 => {
-                    // CPR: cursor position, 1-based.
-                    let r = self.grid.cursor.row + 1;
+                    // CPR: cursor position, 1-based; under DECOM the row is
+                    // relative to the scroll-region top (columns stay
+                    // absolute — no DECSLRM). `saturating_sub` clamps the
+                    // unclamped-transient case: VPA ('d') does not clamp to
+                    // the region under origin, so the cursor can legitimately
+                    // sit above `scroll_top`; the report saturates at 1
+                    // instead of underflowing.
+                    let r = if self.origin_mode {
+                        self.grid.cursor.row.saturating_sub(self.grid.scroll_top()) + 1
+                    } else {
+                        self.grid.cursor.row + 1
+                    };
                     let c = self.grid.cursor.col + 1;
                     self.respond(format!("\x1b[{r};{c}R").as_bytes());
                 }

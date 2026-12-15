@@ -114,6 +114,13 @@ impl Grid {
         }
     }
 
+    /// v1.20.17 (audit round 2): 0-based top margin of the scroll region.
+    /// Read-side accessor for CPR (CSI 6n) under DECOM — the reported row is
+    /// relative to this edge. `scroll_bottom` stays unexposed (no consumer).
+    pub fn scroll_top(&self) -> usize {
+        self.scroll_top
+    }
+
     // ── Cell access ──────────────────────────────────────────────
 
     /// Read a cell for rendering.

@@ -52,6 +52,11 @@ pub use ui_events::{
 // v1.11.5 (PLAN_v1115 §M3): OSC 52 read-answer byte builder (None = too
 // large, answer as deny) — app-side writes it straight to the pane PTY.
 pub use osc::osc52_read_reply;
+// v1.20.17 (audit round 2): DECSET 1004 focus-report event bytes — focus
+// events are window-level, not parser output, so the app writes them straight
+// to the pane PTY. Same cross-crate shape as `osc52_read_reply` (`mod
+// replies` is vt-private, so the builder itself must be re-exported here).
+pub use replies::focus_report;
 // Test-only re-export: lib code reaches the hysteresis via `tui_cols_kind`,
 // the vt unit tests reach the pure decision + threshold directly.
 #[cfg(test)]
@@ -120,6 +125,11 @@ pub struct Terminal {
     palette_revision: u64,
     /// v1.10.12: Theme background, answered on OSC 11 queries.
     background_color: Color,
+    /// v1.20.17 (audit round 2): Theme foreground, answered on OSC 10 queries
+    /// (the OSC 11 background twin). Injected by the app at every theme
+    /// application site; RIS keeps it (same group as `background_color` —
+    /// the terminal must not lose the theme because an app sent `ESC c`).
+    foreground_color: Color,
     /// Alternate screen buffer, swapped with `grid` for DEC 1049/47.
     alt_grid: Grid,
     /// Stashed primary cursor, restored on alt-screen exit (DEC 1049).
@@ -231,6 +241,7 @@ impl Terminal {
             palette: Color::standard_palette(),
             palette_revision: 0,
             background_color: Color::DEFAULT_BG,
+            foreground_color: Color::DEFAULT_FG,
             // Alt-screen apps manage their own scrolling and history.
             alt_grid: Grid::with_scrollback(rows, cols, 0),
             saved_cursor: None,

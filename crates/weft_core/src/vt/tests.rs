@@ -6626,3 +6626,245 @@ fn empty_enter_primed_anchor_is_cleared_by_the_synthesized_block() {
         "non-empty submit keeps priming"
     );
 }
+
+// ── v1.20.17 (audit round 2, protocol completion) ────────────────────────
+
+// DECRQM must report honest state for every mode Weft actually handles —
+// "handled but answers 0" reads as "not recognized" and makes TUIs degrade.
+// One fresh terminal per mode: 9/1000/1002/1003 share the single-value mouse
+// protocol and 47/1047/1049 share `alt_active`, so a shared terminal would
+// make later modes observe earlier ones' residue.
+#[test]
+fn decrqm_reports_real_state_for_every_supported_mode() {
+    let modes = [
+        1, 6, 9, 25, 47, 1000, 1002, 1003, 1004, 1006, 1047, 1048, 1049, 2004,
+    ];
+    for m in modes {
+        let mut t = term();
+        t.process(format!("\x1b[?{m}h").as_bytes());
+        t.process(format!("\x1b[?{m}$p").as_bytes());
+        assert_eq!(
+            t.take_response(),
+            format!("\x1b[?{m};1$y").as_bytes(),
+            "mode {m} set must report 1"
+        );
+        t.process(format!("\x1b[?{m}l").as_bytes());
+        t.process(format!("\x1b[?{m}$p").as_bytes());
+        assert_eq!(
+            t.take_response(),
+            format!("\x1b[?{m};2$y").as_bytes(),
+            "mode {m} reset must report 2"
+        );
+    }
+}
+
+// DECAWM (7) is permanently on in this build — both directions answer 3.
+// Unknown modes stay 0 (not recognized) — never a fabricated state.
+#[test]
+fn decrqm_reports_decawm_permanently_set_and_unknown_as_zero() {
+    let mut t = term();
+    t.process(b"\x1b[?7h\x1b[?7$p");
+    assert_eq!(t.take_response(), b"\x1b[?7;3$y");
+    t.process(b"\x1b[?7l\x1b[?7$p");
+    assert_eq!(t.take_response(), b"\x1b[?7;3$y");
+    t.process(b"\x1b[?9999$p");
+    assert_eq!(t.take_response(), b"\x1b[?9999;0$y");
+}
+
+// CPR is 1-based absolute by default. Under DECOM the ROW is relative to the
+// scroll-region top (columns stay absolute — no DECSLRM). The two shapes
+// corroborate each other: a 0-based or wrongly clamped report cannot
+// satisfy both. The VPA leg exercises the unclamped-transient edge (VPA
+// itself does not clamp under origin — an existing, separately-tracked gap);
+// the report's own arithmetic must saturate at 1, not panic.
+#[test]
+fn cpr_reports_region_relative_row_under_decom() {
+    let mut t = term();
+    // Default: absolute 1-based.
+    t.process(b"\x1b[2;3H\x1b[6n");
+    assert_eq!(t.take_response(), b"\x1b[2;3R");
+    // Region 3;5 → 0-based top=2/bottom=4; DECSTBM homes the cursor.
+    t.process(b"\x1b[3;5r");
+    t.process(b"\x1b[?6h");
+    // CUP under origin clamps to the region: 4;4H lands on absolute row 4.
+    t.process(b"\x1b[4;4H");
+    t.process(b"\x1b[6n");
+    // DECOM: row = 4 - 2 + 1 = 3, column stays absolute.
+    assert_eq!(t.take_response(), b"\x1b[3;4R");
+    // Origin off: the same cursor reports absolute again (4 + 1 = 5).
+    t.process(b"\x1b[?6l");
+    t.process(b"\x1b[6n");
+    assert_eq!(t.take_response(), b"\x1b[5;4R");
+    // VPA under origin can leave the cursor above the region top (row 0);
+    // the relative row saturates at 1 instead of underflowing.
+    t.process(b"\x1b[3;5r\x1b[?6h\x1b[1d\x1b[6n");
+    assert_eq!(t.take_response(), b"\x1b[1;1R");
+}
+
+// CSI ?1048 = DECSC/DECRC on the active screen's own save stack.
+#[test]
+fn csi_1048_saves_and_restores_the_cursor() {
+    let mut t = term();
+    t.process(b"\x1b[2;2H"); // primary cursor (1,1)
+    t.process(b"\x1b[?1048h"); // DECSC
+    t.process(b"\x1b[10;10H"); // move away
+    t.process(b"\x1b[?1048l"); // DECRC
+    t.process(b"\x1b[6n");
+    assert_eq!(t.take_response(), b"\x1b[2;2R");
+    // DECRQM must answer honestly for the new mode too.
+    t.process(b"\x1b[?1048h\x1b[?1048$p");
+    assert_eq!(t.take_response(), b"\x1b[?1048;1$y");
+    t.process(b"\x1b[?1048l\x1b[?1048$p");
+    assert_eq!(t.take_response(), b"\x1b[?1048;2$y");
+}
+
+// 1047 enters the alt screen WITHOUT saving the cursor (the visible
+// difference from 1049): the alt entry lands at home, and the primary
+// screen content survives the round trip (entry clears nothing).
+#[test]
+fn csi_1047_enters_alt_without_saving_the_cursor() {
+    let mut t = term();
+    t.process(b"PRIMARY");
+    t.process(b"\x1b[2;2H"); // cursor at (1,1) — 1047 must not save it
+    t.process(b"\x1b[?1047h");
+    assert!(t.is_alt_screen_active());
+    t.process(b"\x1b[6n");
+    assert_eq!(
+        t.take_response(),
+        b"\x1b[1;1R",
+        "1047 enters alt at home — no cursor save"
+    );
+    t.process(b"\x1b[?1047l");
+    assert!(!t.is_alt_screen_active());
+    assert_eq!(
+        t.grid().row_text(0),
+        "PRIMARY",
+        "fresh 1047 entry must not clear the primary screen"
+    );
+}
+
+// 1047l clears the alt screen it leaves, so the next 1047h finds it fresh.
+#[test]
+fn csi_1047l_clears_the_alt_screen_it_leaves() {
+    let mut t = term();
+    t.process(b"\x1b[?1047h");
+    t.process(b"ALT");
+    t.process(b"\x1b[?1047l"); // exit clears the alt we just left
+    t.process(b"\x1b[?1047h"); // re-enter
+    assert_eq!(
+        t.grid().cell(0, 0).character,
+        ' ',
+        "previous alt session's content must be cleared on exit"
+    );
+}
+
+// 1047h while ALREADY in the alt screen clears it (xterm) but keeps the
+// cursor — clearing is an erase, not a reset.
+#[test]
+fn csi_1047h_while_in_alt_clears_screen_and_keeps_cursor() {
+    let mut t = term();
+    t.process(b"\x1b[?1047h");
+    t.process(b"A"); // cursor now (0,1)
+    t.process(b"\x1b[?1047h");
+    assert_eq!(
+        t.grid().cell(0, 0).character,
+        ' ',
+        "re-1047h clears the alt screen"
+    );
+    assert_eq!(
+        (t.grid().cursor.row, t.grid().cursor.col),
+        (0, 1),
+        "erase must not move the cursor"
+    );
+}
+
+// Mirrors the 47|1049 exit arm: leaving the alt screen via 1047l must also
+// release an in-progress DEC 2026 synchronized frame.
+#[test]
+fn csi_1047l_releases_synchronized_output() {
+    let mut t = term();
+    t.process(b"\x1b[?1047h");
+    t.process(b"\x1b[?2026h");
+    t.process(b"\x1b[?1047l");
+    t.process(b"\x1b[?2026$p");
+    assert_eq!(t.take_response(), b"\x1b[?2026;2$y");
+}
+
+// Interference guard: 1048 must use the grid's own DECSC/DECRC stack, never
+// Terminal.saved_cursor (the 1049 stash). If 1048 wrote the stash, the alt
+// home position would overwrite the primary cursor and 1049l would restore
+// (0,0) instead of (1,1). A single-stack roundtrip (1048 alone) cannot
+// discriminate this — only the two-stack interleaving can.
+#[test]
+fn csi_1048_does_not_clobber_the_1049_saved_cursor() {
+    let mut t = term();
+    t.process(b"\x1b[2;2H"); // primary cursor (1,1)
+    t.process(b"\x1b[?1049h"); // stashes (1,1), enters cleared alt
+    t.process(b"\x1b[?1048h"); // DECSC on the ALT grid (home) — must not touch the stash
+    t.process(b"\x1b[5;5H"); // move the alt cursor away
+    t.process(b"\x1b[?1049l"); // back to primary, restore the stash
+    t.process(b"\x1b[6n");
+    assert_eq!(
+        t.take_response(),
+        b"\x1b[2;2R",
+        "1048's own save stack must not overwrite the 1049 primary-cursor stash"
+    );
+}
+
+// OSC 10 foreground query — mirrors the OSC 11 background probe. Default
+// color still yields a well-formed rgb: response shape.
+#[test]
+fn osc10_foreground_default_formats_rgb() {
+    let mut t = term();
+    t.process(b"\x1b]10;?\x07");
+    let resp = t.take_response();
+    let s = String::from_utf8_lossy(&resp);
+    assert!(
+        s.starts_with("\x1b]10;rgb:") && s.ends_with("\x1b\\"),
+        "malformed OSC 10 response: {s}"
+    );
+}
+
+// A set request (`OSC 10;rgb:..`) must not be answered — xterm semantics,
+// same as the OSC 11 set arm.
+#[test]
+fn osc10_set_request_is_not_answered() {
+    let mut t = term();
+    t.process(b"\x1b]10;rgb:ff/00/00\x07");
+    assert_eq!(
+        t.take_response(),
+        b"",
+        "set request must not produce a reply"
+    );
+}
+
+// The injected theme foreground is answered in exact xterm rgb: form; the
+// bare `OSC 10` (no second param) is also a query.
+#[test]
+fn osc10_foreground_query_answers_injected_color() {
+    let mut t = term();
+    t.set_foreground_color(Color::rgb(0xaa, 0xbb, 0xcc));
+    t.process(b"\x1b]10;?\x07");
+    assert_eq!(t.take_response(), b"\x1b]10;rgb:aa/bb/cc\x1b\\");
+    t.process(b"\x1b]10\x07");
+    assert_eq!(t.take_response(), b"\x1b]10;rgb:aa/bb/cc\x1b\\");
+}
+
+// DECSET 1004 flips the negotiation flag the app reads on focus transitions;
+// DECRQM answers honestly, and RIS (ESC c) clears the flag wholesale.
+#[test]
+fn decset_1004_tracks_focus_reporting_and_resets_with_ris() {
+    let mut t = term();
+    assert!(!t.focus_reporting());
+    t.process(b"\x1b[?1004h");
+    assert!(t.focus_reporting());
+    t.process(b"\x1b[?1004$p");
+    assert_eq!(t.take_response(), b"\x1b[?1004;1$y");
+    t.process(b"\x1b[?1004l");
+    assert!(!t.focus_reporting());
+    t.process(b"\x1b[?1004$p");
+    assert_eq!(t.take_response(), b"\x1b[?1004;2$y");
+    // RIS resets the negotiated flag (capabilities dropped wholesale).
+    t.process(b"\x1b[?1004h\x1bc");
+    assert!(!t.focus_reporting(), "RIS must clear focus reporting");
+}

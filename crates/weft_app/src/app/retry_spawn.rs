@@ -94,10 +94,13 @@ impl crate::App {
         );
         let tui_mode = self.config_state.config.experimental.tui_render_mode;
         let live_grid_render = self.config_state.config.experimental.live_block_grid_render;
-        let theme = self
-            .renderer
-            .as_ref()
-            .map(|renderer| (renderer.theme().palette, renderer.theme().background));
+        let theme = self.renderer.as_ref().map(|renderer| {
+            (
+                renderer.theme().palette,
+                renderer.theme().background,
+                renderer.theme().foreground,
+            )
+        });
 
         // ① terminal 重置（必选，见模块 doc）：诊断文本清除 + 旗标共享
         // 不变量恢复 + 创建站点注入镜像（palette/背景/保留上限/输出上限/
@@ -113,9 +116,13 @@ impl crate::App {
             fresh.set_block_output_cap(output_cap);
             fresh.set_tui_render_mode(tui_mode);
             fresh.set_live_block_grid_render(live_grid_render);
-            if let Some((palette, background)) = theme {
+            if let Some((palette, background, foreground)) = theme {
                 fresh.set_palette(palette);
                 fresh.set_background_color(background);
+                // v1.20.17: theme foreground rides the same injection (OSC 10
+                // twin of the background) — a retried spawn must answer OSC 10
+                // with the theme fg, not the default.
+                fresh.set_foreground_color(foreground);
             }
             if let Some(allocator) = &block_id_allocator {
                 fresh

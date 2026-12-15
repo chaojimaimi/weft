@@ -31,10 +31,11 @@ impl Terminal {
     /// negotiation stacks, queued VT replies and UI events, synchronized
     /// output, OSC/DCS collectors, the pre-exec staging window.
     ///
-    /// **Kept**: injected palette and background, render tiers and feature
-    /// switches, the configured scrollback capacity, the block tracker
-    /// (history and id allocator), the editor with its input history, the
-    /// host-reported cwd and git branch, and the monotonic alt-flip counter.
+    /// **Kept**: injected palette, background and foreground, render tiers
+    /// and feature switches, the configured scrollback capacity, the block
+    /// tracker (history and id allocator), the editor with its input history,
+    /// the host-reported cwd and git branch, and the monotonic alt-flip
+    /// counter.
     pub fn reset(&mut self) {
         // On the alternate screen the two grids are swapped (`swap_alt`): the
         // primary grid — the one with the scrollback — sits in `alt_grid`.
@@ -62,6 +63,9 @@ impl Terminal {
             // app-side snapshot resync moot either way.
             palette_revision,
             background_color,
+            // v1.20.17 (audit round 2): the OSC 10 twin of `background_color`
+            // — RIS must not strip the theme because an app sent `ESC c`.
+            foreground_color,
             block_tracker: mut tracker,
             editor,
             cwd,
@@ -122,6 +126,7 @@ impl Terminal {
         self.palette = palette;
         self.palette_revision = palette_revision;
         self.background_color = background_color;
+        self.foreground_color = foreground_color;
         self.block_tracker = tracker;
         self.editor = editor;
         self.cwd = cwd;
