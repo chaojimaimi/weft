@@ -12,6 +12,40 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 use weft_core::syntax::TokenKind;
 
+/// v1.20.16 (B3): output target of the shared glyph-quad emitter
+/// [`MetalRenderer::push_text_with_height_inner`]. The public `push_text*`
+/// signatures are UNCHANGED (callers across ~12 files keep passing
+/// `&mut Vec<f32>` — they wrap into [`TextVertexSink::Bypass`] internally);
+/// only the styled-line bake path constructs [`TextVertexSink::Dual`] so a
+/// cache entry stores its page-1 vertices alongside the page-0 ones (a pure
+/// copy replay then keeps page-1 glyphs alive on every frame — the
+/// "only appears once" defect the sink design closes).
+pub(crate) enum TextVertexSink<'a> {
+    /// Uncached paths: all page-0 vertices go to one caller-owned stream;
+    /// page-1 vertices route to the renderer-held bypass stream
+    /// (`legacy_vertices_p1`), which Draw 2 drains with the page-1 bindings.
+    Bypass { main: &'a mut Vec<f32> },
+    /// Styled-line bake path: page-0 into the entry's main vertex Vec,
+    /// page-1 into the entry's page-1 sub-Vec. Both Vecs are CACHE-ENTRY
+    /// fields — nothing lands in the renderer bypass during baking.
+    Dual {
+        main: &'a mut Vec<f32>,
+        page1: &'a mut Vec<f32>,
+    },
+}
+
+impl<'a> TextVertexSink<'a> {
+    /// The page-agnostic MAIN stream — background/decoration quads never
+    /// sample glyph ink, so they always ride the page-0 stream regardless
+    /// of which sink variant is active. A short-lived reborrow: callers
+    /// drop it before re-taking `&mut sink` for the glyph emitter.
+    pub(crate) fn main(&mut self) -> &mut Vec<f32> {
+        match self {
+            TextVertexSink::Bypass { main } | TextVertexSink::Dual { main, .. } => main,
+        }
+    }
+}
+
 impl MetalRenderer {
     /// Column width of a character (0 for zero-width combining marks,
     /// 1 for ASCII and ambiguous terminal symbols, 2 for CJK full-width.
@@ -79,7 +113,7 @@ impl MetalRenderer {
         style: crate::glyph::GlyphStyle,
     ) {
         self.push_text_with_height_inner(
-            vertices,
+            &mut TextVertexSink::Bypass { main: vertices },
             origin,
             text,
             fg,
@@ -106,7 +140,7 @@ impl MetalRenderer {
         clip_bottom: f32,
     ) {
         self.push_text_with_height_inner(
-            vertices,
+            &mut TextVertexSink::Bypass { main: vertices },
             [x, y],
             text,
             fg,
@@ -117,39 +151,18 @@ impl MetalRenderer {
         );
     }
 
-    /// v1.14.2 (A1): [`Self::push_text_with_height`] with the same hard
-    /// bottom clip — the block-view output path (SGR styles, variable glyph
-    /// heights for box-drawing cells) rides it via `BlockOutputTextPaint`.
-    #[allow(clippy::too_many_arguments)] // mirrors push_text_with_height + clip
-    pub(crate) fn push_text_with_height_clipped(
-        &self,
-        vertices: &mut Vec<f32>,
-        origin: [f32; 2],
-        text: &str,
-        fg: [f32; 4],
-        max_cols: usize,
-        glyph_height: f32,
-        style: crate::glyph::GlyphStyle,
-        clip_bottom: f32,
-    ) {
-        self.push_text_with_height_inner(
-            vertices,
-            origin,
-            text,
-            fg,
-            max_cols,
-            glyph_height,
-            style,
-            Some(clip_bottom),
-        );
-    }
-
     /// Shared emission body of [`Self::push_text_with_height`] and
     /// [`Self::push_text_clipped`]. `clip_bottom: None` = unclipped.
+    ///
+    /// v1.20.16 (B3): the output target is a [`TextVertexSink`] — the glyph's
+    /// atlas page selects the destination stream. Page 0 lands where callers
+    /// always expected (their own Vec / the bake entry's main Vec); page 1
+    /// goes to the renderer-held bypass stream (`legacy_vertices_p1`) on
+    /// Bypass sinks, or to the cache entry's page-1 sub-Vec on Dual sinks.
     #[allow(clippy::too_many_arguments)] // run geometry + style + clip; wraps the two public fns
-    fn push_text_with_height_inner(
+    pub(crate) fn push_text_with_height_inner(
         &self,
-        vertices: &mut Vec<f32>,
+        sink: &mut TextVertexSink<'_>,
         origin: [f32; 2],
         text: &str,
         fg: [f32; 4],
@@ -169,6 +182,13 @@ impl MetalRenderer {
         // are snapped nowhere to avoid vertical seams.
         let y0 = y.floor();
         let y1 = (y + glyph_height).floor();
+        // Bypass sinks borrow the renderer's page-1 bypass stream once for
+        // the whole run; Dual sinks never touch it (their page-1 Vec is the
+        // cache entry's own field).
+        let mut page1_bypass = match sink {
+            TextVertexSink::Bypass { .. } => Some(self.legacy_vertices_p1.borrow_mut()),
+            TextVertexSink::Dual { .. } => None,
+        };
         let mut col = 0usize;
         let mut px = x;
         for grapheme in text.graphemes(true) {
@@ -192,6 +212,21 @@ impl MetalRenderer {
             let (u, v) = g.uv_origin;
             let (uw, vh) = g.uv_size;
             let cell_w = w as f32 * cw;
+            // v1.20.16 (B3): the glyph's atlas page selects the sink's
+            // destination stream. A page-1 UV under the page-0 binding would
+            // sample whichever glyph shares that slot on page 0 — rendering
+            // the WRONG character (worse than blank), so the streams must
+            // never mix under one draw call.
+            let vertices: &mut Vec<f32> = if g.page == 0 {
+                match sink {
+                    TextVertexSink::Bypass { main } | TextVertexSink::Dual { main, .. } => main,
+                }
+            } else {
+                match sink {
+                    TextVertexSink::Bypass { .. } => page1_bypass.as_mut().unwrap(),
+                    TextVertexSink::Dual { page1, .. } => page1,
+                }
+            };
             // v1.14.2 (A1): per-quad bottom crop. The band and its V pairing
             // are identical for every glyph in this run — only u/uw differ.
             let (quad_y1, quad_v1) = match clip_bottom {
@@ -252,6 +287,10 @@ impl MetalRenderer {
         // points; leaving it fractional would keep prompt text blurry.
         let y0 = y.floor();
         let y1 = (y + self.cell_height() as f32).floor();
+        // v1.20.16 (B3): page-1 glyph quads route to the renderer-held
+        // bypass stream (same routing as `push_text_with_height_inner`'s
+        // Bypass sink — this emitter is the prompt's uncached path).
+        let mut page1_bypass = self.legacy_vertices_p1.borrow_mut();
         let mut col = 0usize;
         let mut px = x;
         let mut char_index; // relative to this visual row; set per segment below
@@ -312,8 +351,15 @@ impl MetalRenderer {
                     } else {
                         color
                     };
+                    // v1.20.16 (B3): page routing — page-1 UVs must never
+                    // sample under the page-0 binding (wrong-glyph risk).
+                    let target: &mut Vec<f32> = if g.page == 0 {
+                        vertices
+                    } else {
+                        &mut page1_bypass
+                    };
                     push_quad(
-                        vertices,
+                        target,
                         [px, y0, px + cell_w, y1],
                         [u, v + vh, u + uw, v],
                         color,

@@ -62,9 +62,27 @@ pub(crate) struct StyledLineCacheEntry {
     /// Vertices in LOCAL coordinates — origin (0, 0). The caller translates
     /// x/y on hit via `translate_and_append_shifts_only_xy`.
     pub(crate) vertices: Arc<[f32]>,
-    /// Bytes charged against the cache budget: `vertices.len() * 4` plus
-    /// a small per-entry overhead for the Arcs and key.
+    /// v1.20.16 (B3): the entry's page-1 vertex sub-stream — glyph quads
+    /// whose atlas page is 1 (page-0 page full). Stored WITH the entry so
+    /// every replay re-emits them (a pure-copy replay that dropped them
+    /// would render page-1 glyphs only on the bake frame). Always empty
+    /// for sessions that never exhaust atlas page 0. Counted against the
+    /// byte budget together with `vertices` (the budget caps the whole
+    /// entry, not one stream).
+    pub(crate) page1_vertices: Arc<[f32]>,
+    /// Bytes charged against the cache budget: both streams' `len() * 4`
+    /// plus a small per-entry overhead for the Arcs and key.
     pub(crate) bytes: usize,
+}
+
+/// v1.20.16 (B3): what a successful [`StyledLineCache::lookup`] hands back —
+/// both vertex streams of the entry, Arc-cloned (refcount bump, no copy).
+/// The replay translates the main stream into the caller's vertex Vec and
+/// the page-1 stream into the renderer bypass (Draw 2 drains it with the
+/// page-1 bindings). Translation semantics (xy-only shift) apply to both.
+pub(crate) struct StyledLineCacheHit {
+    pub(crate) vertices: Arc<[f32]>,
+    pub(crate) page1_vertices: Arc<[f32]>,
 }
 
 impl StyledLineCacheEntry {
@@ -181,8 +199,8 @@ impl StyledLineCache {
         self.misses = 0;
     }
 
-    /// Look up a cached entry by key + Arc identity. Returns the cached
-    /// vertices on hit; increments `hits`/`misses` accordingly.
+    /// Look up a cached entry by key + Arc identity. Returns both cached
+    /// vertex streams on hit; increments `hits`/`misses` accordingly.
     ///
     /// Arc identity is required: a key match with a different `Arc<str>`
     /// means the allocator reused the block id for a new block, and the
@@ -192,23 +210,28 @@ impl StyledLineCache {
         key: &StyledLineCacheKey,
         source: &Arc<str>,
         styled: Option<&Arc<weft_core::blocks::StyledOutput>>,
-    ) -> Option<Arc<[f32]>> {
+    ) -> Option<StyledLineCacheHit> {
         for (k, e) in &self.entries {
             if k == key
                 && Arc::ptr_eq(&e.source, source)
                 && styled_output_ptr_eq(e.styled.as_ref(), styled)
             {
                 self.hits += 1;
-                return Some(Arc::clone(&e.vertices));
+                return Some(StyledLineCacheHit {
+                    vertices: Arc::clone(&e.vertices),
+                    page1_vertices: Arc::clone(&e.page1_vertices),
+                });
             }
         }
         self.misses += 1;
         None
     }
 
-    /// Insert a new entry, evicting oldest entries until the byte and entry
-    /// budgets are satisfied. Entries exceeding `MAX_CACHE_BYTES` on their
-    /// own are not cached (the caller still got their vertices the slow way).
+    /// Insert a new entry (page-1 stream empty — pre-B3 callers/tests).
+    /// Delegates to [`Self::insert_dual`]. Production now bakes through
+    /// `insert_dual` (dual-stream entries); this signature stays for the
+    /// existing test suites, mirroring the file's `#[cfg(test)]` accessors.
+    #[cfg(test)]
     pub(crate) fn insert(
         &mut self,
         key: StyledLineCacheKey,
@@ -216,7 +239,23 @@ impl StyledLineCache {
         styled: Option<Arc<weft_core::blocks::StyledOutput>>,
         vertices: Vec<f32>,
     ) {
-        let vertex_bytes = vertices.len() * std::mem::size_of::<f32>();
+        self.insert_dual(key, source, styled, vertices, Vec::new());
+    }
+
+    /// v1.20.16 (B3): insert with both vertex streams. The byte budget is
+    /// charged on the SUM of the two streams (the plan's P3 ruling — budget
+    /// on the main stream alone would silently inflate the real footprint).
+    /// Entries whose combined size exceeds `MAX_CACHE_BYTES` on their own
+    /// are not cached (the caller still got their vertices the slow way).
+    pub(crate) fn insert_dual(
+        &mut self,
+        key: StyledLineCacheKey,
+        source: Arc<str>,
+        styled: Option<Arc<weft_core::blocks::StyledOutput>>,
+        vertices: Vec<f32>,
+        page1_vertices: Vec<f32>,
+    ) {
+        let vertex_bytes = (vertices.len() + page1_vertices.len()) * std::mem::size_of::<f32>();
         let entry_bytes = vertex_bytes + StyledLineCacheEntry::ENTRY_OVERHEAD;
 
         // Refuse to cache entries that would single-handedly exceed the
@@ -244,6 +283,7 @@ impl StyledLineCache {
                 source,
                 styled,
                 vertices: Arc::from(vertices.into_boxed_slice()),
+                page1_vertices: Arc::from(page1_vertices.into_boxed_slice()),
                 bytes: entry_bytes,
             },
         ));

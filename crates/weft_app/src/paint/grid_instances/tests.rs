@@ -426,7 +426,7 @@ fn batch_push_row_serializes_both_streams() {
 
     let mut batch = GridInstanceBatch::default();
     let resolve_uv = |_ch: char, _cluster: Option<&str>, _style: crate::glyph::GlyphStyle| {
-        ([0.1, 0.2, 0.3, 0.4], false)
+        ([0.1, 0.2, 0.3, 0.4], false, 0)
     };
     let ranges = batch.push_row(&row, 0.0, &resolve_uv);
 
@@ -447,7 +447,7 @@ fn batch_push_row_shifts_bg_by_exact_px_and_glyphs_by_whole_px() {
     let row = build_plain(&grid);
 
     let resolve_uv = |_ch: char, _cluster: Option<&str>, _style: crate::glyph::GlyphStyle| {
-        ([0.1, 0.2, 0.3, 0.4], false)
+        ([0.1, 0.2, 0.3, 0.4], false, 0)
     };
 
     // Baseline (offset 0) — both streams at the baked coordinates.
@@ -514,7 +514,7 @@ fn subrow_extra_top_row_covers_the_viewport_top_band() {
     // [88, 108], so its bottom 8px band exactly fills the viewport-top gap
     // [100, 108) that a bare px-shift would have left showing the background.
     let resolve_uv = |_ch: char, _cluster: Option<&str>, _style: crate::glyph::GlyphStyle| {
-        ([0.1, 0.2, 0.3, 0.4], false)
+        ([0.1, 0.2, 0.3, 0.4], false, 0)
     };
     let mut batch = GridInstanceBatch::default();
     batch.push_row(&extra, 8.0, &resolve_uv);
@@ -550,7 +550,7 @@ fn color_glyph_replaces_fg_with_alpha_2_sentinel() {
     // fg alpha is ≤ 1.0, so 2.0 is unambiguous (checked below).
     let mut batch = GridInstanceBatch::default();
     let color_uv = |_ch: char, _cluster: Option<&str>, _style: crate::glyph::GlyphStyle| {
-        ([0.1, 0.2, 0.3, 0.4], true)
+        ([0.1, 0.2, 0.3, 0.4], true, 0)
     };
     batch.push_row(&row, 0.0, &color_uv);
     // Layout: origin(2) size(2) uv(4) fg(4) bg(4) → fg = floats[8..12].
@@ -561,7 +561,7 @@ fn color_glyph_replaces_fg_with_alpha_2_sentinel() {
     // Mask-atlas glyph: fg passes through untouched.
     let mut batch = GridInstanceBatch::default();
     let mask_uv = |_ch: char, _cluster: Option<&str>, _style: crate::glyph::GlyphStyle| {
-        ([0.1, 0.2, 0.3, 0.4], false)
+        ([0.1, 0.2, 0.3, 0.4], false, 0)
     };
     batch.push_row(&row, 0.0, &mask_uv);
     assert_eq!(&batch.glyph_stream[8..12], &FG[..]);
@@ -579,7 +579,7 @@ fn multi_pane_ranges_are_sequential_and_non_overlapping() {
 
     let mut batch = GridInstanceBatch::default();
     let resolve_uv = |_ch: char, _cluster: Option<&str>, _style: crate::glyph::GlyphStyle| {
-        ([0.1, 0.2, 0.3, 0.4], false)
+        ([0.1, 0.2, 0.3, 0.4], false, 0)
     };
     let ranges_a = batch.push_row(&row_a, 0.0, &resolve_uv);
     let ranges_b = batch.push_row(&row_b, 0.0, &resolve_uv);
@@ -696,7 +696,7 @@ fn pixel_equivalence_dual_stream_matches_single_stream() {
     // Verified via batch serialization: floats [12..16) are the bg field.
     let mut batch = GridInstanceBatch::default();
     let resolve_uv = |_ch: char, _cluster: Option<&str>, _style: crate::glyph::GlyphStyle| {
-        ([0.5, 0.5, 0.6, 0.6], false)
+        ([0.5, 0.5, 0.6, 0.6], false, 0)
     };
     batch.push_row(&row_instances, 0.0, &resolve_uv);
     let gs = &batch.glyph_stream;

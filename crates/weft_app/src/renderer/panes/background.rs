@@ -214,8 +214,10 @@ impl MetalRenderer {
                         .get(&pane.pane_session_id)
                     {
                         // v1.18.10: identity rect keeps the byte-for-byte serve.
-                        super::affine::extend_cached_vertices(
-                            &entry.vertices,
+                        // v1.20.16 (B3): helper also replays the entry's
+                        // page-1 sub-stream into the renderer bypass.
+                        self.serve_bg_block_entry(
+                            entry,
                             entry.fingerprint.rect,
                             pane.rect,
                             background_vertices,
@@ -278,8 +280,10 @@ impl MetalRenderer {
                     let entry = caches
                         .get(&pane.pane_session_id)
                         .expect("Reuse/Throttled imply a cache entry");
-                    super::affine::extend_cached_vertices(
-                        &entry.vertices,
+                    // v1.20.16 (B3): helper also replays the entry's page-1
+                    // sub-stream into the renderer bypass.
+                    self.serve_bg_block_entry(
+                        entry,
                         entry.fingerprint.rect,
                         pane.rect,
                         background_vertices,
@@ -301,6 +305,12 @@ impl MetalRenderer {
                     },
                 );
                 let mut selection = SelectionHandler::new();
+                // v1.20.16 (B3): mark the bypass boundary BEFORE the build —
+                // this pane's page-1 quads land in the renderer bypass during
+                // the rebuild (push_text routes them there; earlier serving
+                // panes' replays stay below the boundary, later panes and the
+                // active pane build after this capture).
+                let bypass_start = self.legacy_vertices_p1.borrow().len();
                 // v1.13.11 N1.4: arm the visible-block collection sink — the
                 // shared paint loop appends this rebuild's visible output
                 // block ids; drained into `bg_visible_blocks` right after the
@@ -357,6 +367,18 @@ impl MetalRenderer {
                 if let Some(prompt) = prompt {
                     vertices.extend(self.build_prompt_vertices(&prompt, 0.0, false));
                 }
+                // v1.20.16 (B3): capture this rebuild's page-1 quads out of
+                // the bypass into the entry — `split_off` MOVES the tail out
+                // of the bypass. Isolation: the boundary above excludes any
+                // earlier serving pane's replays; the active pane builds
+                // after all background panes, so its emission is not here.
+                // The tail is RE-APPENDED below right after the entry insert
+                // (mirroring the main stream's re-append): this rebuild
+                // frame's own draw still reads the page-1 quads from the
+                // bypass at encode, and without the re-append they would go
+                // missing on every rebuild frame (reappearing only on later
+                // serve frames — a periodic flicker on streaming panes).
+                let page1_vertices = self.legacy_vertices_p1.borrow_mut().split_off(bypass_start);
                 // Store, then append the stored copy (one authoritative blob).
                 {
                     let mut caches = self.background_block_caches.borrow_mut();
@@ -364,16 +386,53 @@ impl MetalRenderer {
                         pane.pane_session_id,
                         bg_block_cache::BgBlockCache {
                             vertices,
+                            page1_vertices,
                             fingerprint,
                             last_rebuild: now,
                         },
                     );
                     let entry = caches.get(&pane.pane_session_id).expect("just inserted");
                     background_vertices.extend_from_slice(&entry.vertices);
+                    // v1.20.16 (B3) P1 fix: the captured tail was MOVED out of
+                    // the bypass — put it back so THIS frame's Draw 2 page-1
+                    // pass sees it (same re-append pattern as the main stream
+                    // line above).
+                    self.legacy_vertices_p1
+                        .borrow_mut()
+                        .extend_from_slice(&entry.page1_vertices);
                 }
                 tracing::debug!(bg_rect = ?pane.rect, "built background block pane");
                 true
             }
         }
     }
+
+    /// v1.20.16 (B3): serve one cached background-block-pane entry — the
+    /// main stream extends into `out` (legacy stream, existing semantics)
+    /// and the page-1 sub-stream replays into the renderer bypass (Draw 2
+    /// pairs it with the page-1 texture bindings). Both streams get the
+    /// SAME affine re-base (identity rect short-circuits to a byte copy),
+    /// so a Throttled rect delta or a freeze-window reflow maps page-1
+    /// glyphs exactly like page-0 ones.
+    fn serve_bg_block_entry(
+        &self,
+        entry: &bg_block_cache::BgBlockCache,
+        baked: crate::layout::Rect,
+        current: crate::layout::Rect,
+        out: &mut Vec<f32>,
+    ) {
+        super::affine::extend_cached_vertices(&entry.vertices, baked, current, out);
+        if !entry.page1_vertices.is_empty() {
+            super::affine::extend_cached_vertices(
+                &entry.page1_vertices,
+                baked,
+                current,
+                &mut self.legacy_vertices_p1.borrow_mut(),
+            );
+        }
+    }
 }
+
+#[cfg(test)]
+#[path = "background_page_tests.rs"]
+mod page_tests;

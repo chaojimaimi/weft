@@ -39,6 +39,10 @@ fn capacity_update(current: u64, bytes: u64, low_frames: u16) -> (Option<u64>, u
     (None, 0)
 }
 
+/// Standard ring depth: three rotating buffers cover two frames of GPU
+/// latency (the triple-buffering invariant every legacy ring relies on).
+const DEFAULT_RING_LEN: usize = 3;
+
 pub(super) fn resize_ring_for_usage(
     device: &DeviceRef,
     ring: &mut Vec<Buffer>,
@@ -46,12 +50,34 @@ pub(super) fn resize_ring_for_usage(
     low_frames: &LowUsageCounter,
     bytes: u64,
 ) {
+    resize_ring_for_usage_len(device, ring, capacity, low_frames, bytes, DEFAULT_RING_LEN);
+}
+
+/// v1.20.16 (B3 P2-1): ring-length-parameterized variant. The shared page-1
+/// ring runs SIX slots — two streams upload into it every frame (the cell
+/// pipeline's `glyph_p1_stream` + the legacy `legacy_vertices_p1` bypass),
+/// so at the default 3 slots each stream's slot-reuse distance would be 1.5
+/// frames and a CPU write could overwrite a slot the GPU (≥1 frame behind)
+/// is still reading. Six slots restore the standard 3-frame margin per
+/// stream. Capacity economics are unchanged: `capacity_for` sizes each
+/// slot, so depth multiplies steady-state ring memory by 2 — acceptable for
+/// streams that are empty until atlas page 0 exhausts (the common session
+/// pays zero).
+pub(super) fn resize_ring_for_usage_len(
+    device: &DeviceRef,
+    ring: &mut Vec<Buffer>,
+    capacity: &Cell<u64>,
+    low_frames: &LowUsageCounter,
+    bytes: u64,
+    ring_len: usize,
+) {
+    debug_assert!(ring_len >= 1, "a ring needs at least one slot");
     let current = capacity.get();
     let (target, next_low_frames) = capacity_update(current, bytes, low_frames.0.get());
     low_frames.0.set(next_low_frames);
     if let Some(target) = target {
         if ring.is_empty() {
-            for _ in 0..3 {
+            for _ in 0..ring_len {
                 ring.push(device.new_buffer(target, MTLResourceOptions::CPUCacheModeWriteCombined));
             }
         } else {
@@ -61,7 +87,7 @@ pub(super) fn resize_ring_for_usage(
         }
         capacity.set(target);
     }
-    while !ring.is_empty() && ring.len() < 3 {
+    while !ring.is_empty() && ring.len() < ring_len {
         ring.push(device.new_buffer(
             capacity.get().max(MIN_CAPACITY),
             MTLResourceOptions::CPUCacheModeWriteCombined,
@@ -112,6 +138,25 @@ mod tests {
         let (target, low) = capacity_update(current, 3 * 1024 * 1024, 80);
         assert_eq!(target, None);
         assert_eq!(low, 0);
+    }
+
+    /// v1.20.16 (B3 P2-1): the six-slot variant grows to the requested
+    /// depth (the shared p1 ring's two-uploads-per-frame margin) while the
+    /// default wrapper keeps the legacy rings at 3.
+    #[test]
+    fn ring_len_variant_grows_to_requested_depth() {
+        let Some(device) = metal::Device::system_default() else {
+            return;
+        };
+        let mut ring = Vec::new();
+        let capacity = Cell::new(0);
+        let low = LowUsageCounter::new();
+        resize_ring_for_usage_len(&device, &mut ring, &capacity, &low, 64 * 1024, 6);
+        assert_eq!(ring.len(), 6);
+        assert!(capacity.get() >= MIN_CAPACITY);
+        // Every slot carries the same (grown) capacity.
+        let len = ring[0].length();
+        assert!(ring.iter().all(|b| b.length() == len));
     }
 
     #[test]

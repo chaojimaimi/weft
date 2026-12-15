@@ -492,6 +492,11 @@ struct LeanHandles<'a> {
     sampler: &'a metal::SamplerState,
     atlas_texture: &'a metal::Texture,
     color_texture: &'a metal::Texture,
+    /// v1.20.16 (B3): page-1 texture pair — bound for the page-1 streams'
+    /// draw calls (same slots; refreshed per stashed frame like the page-0
+    /// pair, H-1). Empty page-1 streams never bind them.
+    atlas_texture_p1: &'a metal::Texture,
+    color_texture_p1: &'a metal::Texture,
     index_buffer: &'a metal::Buffer,
 }
 
@@ -507,6 +512,8 @@ impl<'a> LeanHandles<'a> {
             sampler: cache.sampler.as_ref()?,
             atlas_texture: cache.atlas_texture.as_ref()?,
             color_texture: cache.color_texture.as_ref()?,
+            atlas_texture_p1: cache.atlas_texture_p1.as_ref()?,
+            color_texture_p1: cache.color_texture_p1.as_ref()?,
             index_buffer: cache.index_buffer.as_ref()?,
         })
     }
@@ -559,7 +566,13 @@ fn encode_grid_streams(
     } else {
         None
     };
-    if bg_buf.is_none() && glyph_buf.is_none() {
+    // v1.20.16 (B3): the page-1 cell stream rides the same encode.
+    let glyph_p1_buf = if !cache.glyph_p1_stream.is_empty() {
+        bytes_buffer(handles.device, &cache.glyph_p1_stream)
+    } else {
+        None
+    };
+    if bg_buf.is_none() && glyph_buf.is_none() && glyph_p1_buf.is_none() {
         return;
     }
     if cache.pane_instance_ranges.is_empty() {
@@ -590,6 +603,24 @@ fn encode_grid_streams(
                 handles.index_buffer,
                 0,
                 (cache.glyph_stream.len() / 16) as u64,
+            );
+        }
+        // v1.20.16 (B3): page-1 instances after the page-0 draw, under the
+        // page-1 texture pair (same slots; empty streams never bind).
+        if let Some(p1_buf) = glyph_p1_buf.as_ref() {
+            encoder.set_render_pipeline_state(handles.instanced_pipeline);
+            encoder.set_vertex_buffer(2, Some(p1_buf), 0);
+            encoder.set_vertex_bytes(1, 8, vp_data.as_ptr() as *const _);
+            encoder.set_fragment_texture(0, Some(handles.atlas_texture_p1));
+            encoder.set_fragment_texture(1, Some(handles.color_texture_p1));
+            encoder.set_fragment_sampler_state(0, Some(handles.sampler));
+            encoder.draw_indexed_primitives_instanced(
+                MTLPrimitiveType::Triangle,
+                6,
+                metal::MTLIndexType::UInt16,
+                handles.index_buffer,
+                0,
+                (cache.glyph_p1_stream.len() / 16) as u64,
             );
         }
         return;
@@ -644,6 +675,25 @@ fn encode_grid_streams(
                 );
             }
         }
+        // v1.20.16 (B3): the page-1 stream under this pane's scissor —
+        // positions are absolute, so the scissor isolates this pane's own
+        // page-1 instances (same semantics as the main-path draw).
+        if let Some(p1_buf) = glyph_p1_buf.as_ref() {
+            encoder.set_render_pipeline_state(handles.instanced_pipeline);
+            encoder.set_vertex_buffer(2, Some(p1_buf), 0);
+            encoder.set_vertex_bytes(1, 8, vp_data.as_ptr() as *const _);
+            encoder.set_fragment_texture(0, Some(handles.atlas_texture_p1));
+            encoder.set_fragment_texture(1, Some(handles.color_texture_p1));
+            encoder.set_fragment_sampler_state(0, Some(handles.sampler));
+            encoder.draw_indexed_primitives_instanced(
+                MTLPrimitiveType::Triangle,
+                6,
+                metal::MTLIndexType::UInt16,
+                handles.index_buffer,
+                0,
+                (cache.glyph_p1_stream.len() / 16) as u64,
+            );
+        }
     }
     // Reset the scissor so the legacy pass is not clipped to the last pane.
     encoder.set_scissor_rect(MTLScissorRect {
@@ -656,6 +706,11 @@ fn encode_grid_streams(
 
 /// Cached overlay/block-view vertex stream, mirroring
 /// `draw_legacy_vertex_ranges` (pane ranges + tail).
+///
+/// v1.20.16 (B3): after the page-0 stream, the cached page-1 bypass
+/// vertices draw in a second call under the page-1 texture pair — full
+/// viewport (bypass quads are absolutely positioned, matching the main
+/// path's tail semantics).
 fn encode_legacy_vertices(
     cache: &FrameCache,
     handles: &LeanHandles<'_>,
@@ -663,48 +718,69 @@ fn encode_legacy_vertices(
     vp_data: &[f32; 2],
     target: (f32, f32),
 ) {
-    let Some(vertex_buf) = bytes_buffer(handles.device, &cache.vertices) else {
-        return;
-    };
-    encoder.set_render_pipeline_state(handles.legacy_pipeline);
-    encoder.set_vertex_buffer(0, Some(&vertex_buf), 0);
-    encoder.set_vertex_bytes(1, 8, vp_data.as_ptr() as *const _);
-    encoder.set_fragment_texture(0, Some(handles.atlas_texture));
-    encoder.set_fragment_texture(1, Some(handles.color_texture));
-    encoder.set_fragment_sampler_state(0, Some(handles.sampler));
-    let mut pane_end = 0usize;
-    for (rect, range) in &cache.pane_vertex_ranges {
-        let (sx, sy, sw, sh) = lean_pane_scissor(*rect, cache.viewport, target);
-        pane_end = range.end;
-        if sw == 0 || sh == 0 || range.end <= range.start {
-            continue;
+    if let Some(vertex_buf) = bytes_buffer(handles.device, &cache.vertices) {
+        encoder.set_render_pipeline_state(handles.legacy_pipeline);
+        encoder.set_vertex_buffer(0, Some(&vertex_buf), 0);
+        encoder.set_vertex_bytes(1, 8, vp_data.as_ptr() as *const _);
+        encoder.set_fragment_texture(0, Some(handles.atlas_texture));
+        encoder.set_fragment_texture(1, Some(handles.color_texture));
+        encoder.set_fragment_sampler_state(0, Some(handles.sampler));
+        let mut pane_end = 0usize;
+        for (rect, range) in &cache.pane_vertex_ranges {
+            let (sx, sy, sw, sh) = lean_pane_scissor(*rect, cache.viewport, target);
+            pane_end = range.end;
+            if sw == 0 || sh == 0 || range.end <= range.start {
+                continue;
+            }
+            encoder.set_scissor_rect(MTLScissorRect {
+                x: sx,
+                y: sy,
+                width: sw,
+                height: sh,
+            });
+            encoder.draw_primitives(
+                MTLPrimitiveType::Triangle,
+                (range.start / 12) as u64,
+                ((range.end - range.start) / 12) as u64,
+            );
         }
-        encoder.set_scissor_rect(MTLScissorRect {
-            x: sx,
-            y: sy,
-            width: sw,
-            height: sh,
-        });
-        encoder.draw_primitives(
-            MTLPrimitiveType::Triangle,
-            (range.start / 12) as u64,
-            ((range.end - range.start) / 12) as u64,
-        );
+        let vertex_count = cache.vertices.len() / 12;
+        let tail_start = pane_end / 12;
+        if tail_start < vertex_count {
+            encoder.set_scissor_rect(MTLScissorRect {
+                x: 0,
+                y: 0,
+                width: target.0 as u64,
+                height: target.1 as u64,
+            });
+            encoder.draw_primitives(
+                MTLPrimitiveType::Triangle,
+                tail_start as u64,
+                (vertex_count - tail_start) as u64,
+            );
+        }
     }
-    let vertex_count = cache.vertices.len() / 12;
-    let tail_start = pane_end / 12;
-    if tail_start < vertex_count {
-        encoder.set_scissor_rect(MTLScissorRect {
-            x: 0,
-            y: 0,
-            width: target.0 as u64,
-            height: target.1 as u64,
-        });
-        encoder.draw_primitives(
-            MTLPrimitiveType::Triangle,
-            tail_start as u64,
-            (vertex_count - tail_start) as u64,
-        );
+    // v1.20.16 (B3): the page-1 bypass stream of the cached frame. Runs even
+    // when the main stream was empty (only-page-1 frames are possible in
+    // principle); the full-viewport scissor is set explicitly because the
+    // pane loop above may have left a pane rect bound.
+    let p1_count = cache.legacy_vertices_p1.len() / 12;
+    if p1_count > 0 {
+        if let Some(p1_buf) = bytes_buffer(handles.device, &cache.legacy_vertices_p1) {
+            encoder.set_render_pipeline_state(handles.legacy_pipeline);
+            encoder.set_vertex_buffer(0, Some(&p1_buf), 0);
+            encoder.set_vertex_bytes(1, 8, vp_data.as_ptr() as *const _);
+            encoder.set_fragment_texture(0, Some(handles.atlas_texture_p1));
+            encoder.set_fragment_texture(1, Some(handles.color_texture_p1));
+            encoder.set_fragment_sampler_state(0, Some(handles.sampler));
+            encoder.set_scissor_rect(MTLScissorRect {
+                x: 0,
+                y: 0,
+                width: target.0 as u64,
+                height: target.1 as u64,
+            });
+            encoder.draw_primitives(MTLPrimitiveType::Triangle, 0, p1_count as u64);
+        }
     }
 }
 

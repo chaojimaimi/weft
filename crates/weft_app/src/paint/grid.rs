@@ -516,6 +516,13 @@ impl MetalRenderer {
         let cache = self.grid_row_cache.borrow();
         bg_out.reserve((num_rows + 1) * 4 * 8);
         glyph_out.reserve((num_rows + 1) * (num_cols / 2 + 1) * 16);
+        // v1.20.16 (B3): page-1 glyph instances serialize into the
+        // renderer-held stream (the callers' frame scratch pools carry only
+        // the page-0 streams; the page-1 stream is drained by the frame's
+        // encode step and stashed for the zoom replay). Borrow discipline:
+        // a different RefCell from `grid_row_cache` (whose guard is live
+        // through the loop) and from the atlas — no overlap.
+        let mut glyph_p1_out = self.glyph_p1_stream.borrow_mut();
         // P1-1: a px≠0 shift moves every cached row DOWN, leaving the
         // viewport-top band [origin_y, origin_y + px) empty. Fill it with
         // the scrollback row above the visible top, pushed with the SAME
@@ -538,6 +545,7 @@ impl MetalRenderer {
                 push_row_instances(
                     bg_out,
                     glyph_out,
+                    &mut glyph_p1_out,
                     &extra,
                     grid_scroll_px,
                     &|ch, cluster, style| self.resolve_glyph_uv(ch, cluster, style),
@@ -548,11 +556,13 @@ impl MetalRenderer {
             push_row_instances(
                 bg_out,
                 glyph_out,
+                &mut glyph_p1_out,
                 row_inst,
                 grid_scroll_px,
                 &|ch, cluster, style| self.resolve_glyph_uv(ch, cluster, style),
             );
         }
+        drop(glyph_p1_out);
         rebuilt_rows
     }
 
@@ -699,6 +709,15 @@ impl MetalRenderer {
                 self.resolve_glyph_uv(ch, cluster, style)
             });
         }
+        // v1.20.16 (B3): the page-1 instances of this pane's batch move into
+        // the renderer-held global page-1 stream (drained + stashed by the
+        // frame's encode step). The caller's frame-scratch extend stays
+        // page-0-only — the pane segment ranges describe the page-0 stream.
+        if !batch.glyph_p1_stream.is_empty() {
+            self.glyph_p1_stream
+                .borrow_mut()
+                .append(&mut batch.glyph_p1_stream);
+        }
         (batch, rebuilt_rows)
     }
 
@@ -727,7 +746,7 @@ impl MetalRenderer {
         ch: char,
         cluster: Option<&str>,
         style: crate::glyph::GlyphStyle,
-    ) -> ([f32; 4], bool) {
+    ) -> ([f32; 4], bool, u8) {
         let lead = if ch == '\0' { ' ' } else { ch };
         // Single-scalar cells have no cluster string: a one-scalar "grapheme"
         // falls straight through resolve_grapheme to the lead ladder.
@@ -739,9 +758,11 @@ impl MetalRenderer {
         {
             let (u, v) = glyph.uv_origin;
             let (uw, vh) = glyph.uv_size;
+            // v1.20.16 (B3): the glyph's atlas page rides along — the
+            // serializer splits the instance streams by it.
             // V-swap compensates for CAMetalLayer's vertical flip (same
             // convention as the legacy single-stream path).
-            return ([u, v + vh, u + uw, v], is_color);
+            return ([u, v + vh, u + uw, v], is_color, glyph.page);
         }
         let (u, v) = self
             .atlas
@@ -749,7 +770,7 @@ impl MetalRenderer {
             .map(|g| g.uv_origin)
             .unwrap_or((0.0, 0.0));
         let (uw, vh) = self.atlas.get(' ').map(|g| g.uv_size).unwrap_or((0.0, 0.0));
-        ([u, v + vh, u + uw, v], false)
+        ([u, v + vh, u + uw, v], false, 0)
     }
 }
 

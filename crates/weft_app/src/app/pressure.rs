@@ -321,6 +321,7 @@ mod tests {
             11,
             crate::renderer::bg_block_cache::BgBlockCache {
                 vertices: vec![0.0; 32],
+                page1_vertices: Vec::new(),
                 fingerprint: test_fingerprint(),
                 last_rebuild: Instant::now(),
             },

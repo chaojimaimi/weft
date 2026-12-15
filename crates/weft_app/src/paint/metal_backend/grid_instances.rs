@@ -15,6 +15,27 @@
 //! viewport), two draw calls (bg + glyph).
 
 use metal::{MTLIndexType, MTLPrimitiveType};
+use std::cell::{Cell, RefCell};
+
+/// v1.20.16 (B3): GPU upload state shared by the two renderer-held page-1
+/// streams (the cell pipeline's `glyph_p1_stream` and the legacy bypass
+/// `legacy_vertices_p1`). Same ring pattern as the main vertex/instance
+/// rings, but SIX slots instead of 3: BOTH streams upload into this ring
+/// every frame (two slot advances per frame), so the default depth would
+/// leave each stream a 1.5-frame slot-reuse distance against a ≥1-frame
+/// GPU lag — six slots restore the standard 3-frame margin per stream
+/// (`buffer_capacity::resize_ring_for_usage_len`; P2-1). Depth multiplies
+/// steady-state ring memory ×2, paid only by sessions that exhaust atlas
+/// page 0 (the streams are empty — and the ring unallocated — before
+/// that). Each draw references its own uploaded slot by index.
+/// Lives next to the other ring types; owned as a single `MetalRenderer`
+/// field to keep the struct lean (BgStream precedent).
+pub(crate) struct P1StreamRing {
+    pub ring: RefCell<Vec<metal::Buffer>>,
+    pub ring_idx: Cell<usize>,
+    pub capacity: Cell<u64>,
+    pub low_usage_frames: super::LowUsageCounter,
+}
 
 impl super::MetalRenderer {
     /// v1.0 P1.5-B1: Upload glyph-stream instance buffer via triple-buffered
@@ -122,6 +143,170 @@ impl super::MetalRenderer {
         (ring_idx, data_size)
     }
 
+    /// v1.20.16 (B3): upload one of the renderer-held page-1 streams into
+    /// the shared `P1StreamRing`. Mirror of `upload_instance_ring` with the
+    /// ring swapped; returns `(ring_idx, data_size)` and skips the ring
+    /// entirely when the stream is empty. Runs through the SIX-slot ring
+    /// variant: both streams upload into this ring every frame, so the
+    /// default 3-slot depth would halve the GPU-latency margin (P2-1).
+    pub(crate) fn upload_p1_ring(&self, stream: &[f32]) -> (usize, u64) {
+        let data_size = std::mem::size_of_val(stream) as u64;
+        let mut ring_idx: usize = 0;
+        {
+            let mut ring = self.p1_stream_ring.ring.borrow_mut();
+            super::buffer_capacity::resize_ring_for_usage_len(
+                &self.device,
+                &mut ring,
+                &self.p1_stream_ring.capacity,
+                &self.p1_stream_ring.low_usage_frames,
+                data_size,
+                6,
+            );
+        }
+        if data_size > 0 {
+            let ring = self.p1_stream_ring.ring.borrow();
+            ring_idx = self.p1_stream_ring.ring_idx.get();
+
+            let buffer = &ring[ring_idx];
+            {
+                let ptr = buffer.contents() as *mut u8;
+                // SAFETY: same two invariants as `upload_instance_ring` —
+                // the slot is not in flight on the GPU (ring rotation), and
+                // `resize_ring_for_usage` above sized the buffer.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        stream.as_ptr() as *const u8,
+                        ptr,
+                        data_size as usize,
+                    );
+                }
+                buffer.did_modify_range(metal::NSRange {
+                    location: 0,
+                    length: data_size,
+                });
+            }
+
+            self.p1_stream_ring
+                .ring_idx
+                .set((ring_idx + 1) % ring.len());
+        }
+        (ring_idx, data_size)
+    }
+
+    /// v1.20.16 (B3): bind the PAGE-1 atlas texture pair to the shader's
+    /// existing fragment texture slots (0 = mask, 1 = color) plus the
+    /// sampler. Same slots as the page-0 draw — the shader is unchanged;
+    /// paging swaps what the slots point at per draw call.
+    fn bind_page_one_fragment_textures(&self, encoder: &metal::RenderCommandEncoderRef) {
+        encoder.set_fragment_texture(0, Some(self.atlas.texture_for_binding(1)));
+        encoder.set_fragment_texture(1, Some(self.atlas.color_texture_for_binding(1)));
+        encoder.set_fragment_sampler_state(0, Some(&self.sampler));
+    }
+
+    /// v1.20.16 (B3): draw the cell pipeline's page-1 glyph instance stream.
+    ///
+    /// Multi-pane semantics: `pane_instance_ranges` carries per-pane page-0
+    /// ranges only (the struct is constructed at the frame's segment sites
+    /// and has no page-1 sub-ranges), so instead of `base_instance` slices
+    /// the page-1 stream is drawn ONCE PER PANE under that pane's scissor
+    /// rect. Instance positions are absolute viewport coordinates, so the
+    /// scissor isolates each pane's own instances — other panes' instances
+    /// fall outside the scissor and are clipped, which yields exactly the
+    /// per-pane result the base_instance slices would produce, at the cost
+    /// of num_panes× vertex-shader invocations on a stream that only exists
+    /// after page-0 exhaustion (empty in every session that never fills
+    /// page 0 — the common case pays nothing).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_cell_page_one_stream(
+        &self,
+        encoder: &metal::RenderCommandEncoderRef,
+        glyph_p1_data_size: u64,
+        glyph_p1_ring_idx: usize,
+        vp_data: &[f32; 2],
+    ) {
+        if glyph_p1_data_size == 0 {
+            return;
+        }
+        let p1_ring = self.p1_stream_ring.ring.borrow();
+        // The upload's byte size came from the same stream this frame; 16
+        // floats per instance.
+        let p1_len = glyph_p1_data_size / 16 / std::mem::size_of::<f32>() as u64;
+        let ranges = self.pane_instance_ranges.borrow();
+        let draw_stream = |encoder: &metal::RenderCommandEncoderRef| {
+            encoder.set_render_pipeline_state(&self.instanced_pipeline);
+            encoder.set_vertex_buffer(2, Some(&p1_ring[glyph_p1_ring_idx]), 0);
+            encoder.set_vertex_bytes(1, 8, vp_data.as_ptr() as *const _);
+            self.bind_page_one_fragment_textures(encoder);
+            encoder.draw_indexed_primitives_instanced(
+                MTLPrimitiveType::Triangle,
+                6,
+                MTLIndexType::UInt16,
+                &self.index_buffer,
+                0,
+                p1_len,
+            );
+        };
+        if ranges.is_empty() {
+            // Single-pane fast path: full-viewport scissor (Metal default).
+            draw_stream(encoder);
+            return;
+        }
+        for (rect, _) in ranges.iter() {
+            let [x0, y0, x1, y1] = *rect;
+            let sx = x0.max(0.0).min(self.viewport.0) as u64;
+            let sy = y0.max(0.0).min(self.viewport.1) as u64;
+            let sw = (x1 - x0).max(0.0).min(self.viewport.0 - sx as f32) as u64;
+            let sh = (y1 - y0).max(0.0).min(self.viewport.1 - sy as f32) as u64;
+            if sw == 0 || sh == 0 {
+                continue;
+            }
+            encoder.set_scissor_rect(metal::MTLScissorRect {
+                x: sx,
+                y: sy,
+                width: sw,
+                height: sh,
+            });
+            draw_stream(encoder);
+        }
+        // Reset the scissor so subsequent draws aren't clipped to the last
+        // pane's rect (same tail discipline as the page-0 pane loop).
+        encoder.set_scissor_rect(metal::MTLScissorRect {
+            x: 0,
+            y: 0,
+            width: self.viewport.0 as u64,
+            height: self.viewport.1 as u64,
+        });
+    }
+
+    /// v1.20.16 (B3): Draw 2 epilogue — draw the legacy page-1 bypass stream
+    /// (block view / overlay text whose glyphs live on atlas page 1) with
+    /// the page-1 texture pair bound to the SAME texture slots. Runs after
+    /// the page-0 legacy draws within the same encoder/pass; full-viewport
+    /// (no per-pane scissor): the bypass quads are absolutely positioned and
+    /// already row-cropped by the text-level clip (`clip_bottom`), matching
+    /// the tail-draw semantics of `draw_legacy_vertex_ranges`.
+    pub(crate) fn draw_legacy_page_one_stream(
+        &self,
+        encoder: &metal::RenderCommandEncoderRef,
+        vp_data: &[f32; 2],
+    ) {
+        let (ring_idx, vertex_count) = {
+            let stream = self.legacy_vertices_p1.borrow();
+            if stream.is_empty() {
+                return;
+            }
+            let (ring_idx, _size) = self.upload_p1_ring(&stream);
+            (ring_idx, stream.len() / 12)
+        };
+        let p1_ring = self.p1_stream_ring.ring.borrow();
+        encoder.set_render_pipeline_state(&self.pipeline);
+        encoder.set_vertex_buffer(0, Some(&p1_ring[ring_idx]), 0);
+        encoder.set_vertex_bytes(1, 8, vp_data.as_ptr() as *const _);
+        // Rebind defensively in case only this path runs (block view).
+        self.bind_page_one_fragment_textures(encoder);
+        encoder.draw_primitives(MTLPrimitiveType::Triangle, 0, vertex_count as u64);
+    }
+
     /// v1.4.2 Phase B3: Draw dual-stream grid instances (bg then glyph).
     /// For each pane segment, sets the scissor rect and issues two
     /// `draw_indexed_primitives_instanced_base_instance` calls — one for
@@ -143,9 +328,12 @@ impl super::MetalRenderer {
         glyph_instances: &[f32],
         glyph_data_size: u64,
         glyph_ring_idx: usize,
+        // v1.20.16 (B3): page-1 glyph stream upload (shared P1StreamRing).
+        glyph_p1_data_size: u64,
+        glyph_p1_ring_idx: usize,
         vp_data: &[f32; 2],
     ) {
-        if bg_data_size == 0 && glyph_data_size == 0 {
+        if bg_data_size == 0 && glyph_data_size == 0 && glyph_p1_data_size == 0 {
             return;
         }
 
@@ -191,6 +379,9 @@ impl super::MetalRenderer {
                     glyph_count as u64,
                 );
             }
+            // v1.20.16 (B3): page-1 glyph instances draw after the page-0
+            // stream under the page-1 texture pair (empty until page 0 fills).
+            self.draw_cell_page_one_stream(encoder, glyph_p1_data_size, glyph_p1_ring_idx, vp_data);
         } else {
             for (i, (rect, seg)) in ranges.iter().enumerate() {
                 let [x0, y0, x1, y1] = *rect;
@@ -269,6 +460,10 @@ impl super::MetalRenderer {
                 width: self.viewport.0 as u64,
                 height: self.viewport.1 as u64,
             });
+            // v1.20.16 (B3): the page-1 stream draws after the page-0 pane
+            // loop, under each pane's scissor rect (see
+            // `draw_cell_page_one_stream` — it leaves the scissor reset).
+            self.draw_cell_page_one_stream(encoder, glyph_p1_data_size, glyph_p1_ring_idx, vp_data);
         }
     }
 }

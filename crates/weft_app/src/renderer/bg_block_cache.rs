@@ -87,8 +87,24 @@ impl BgBlockFingerprint {
 
 /// One background pane's cached base content (block vertices + prompt
 /// vertices, in legacy legacy-stream order).
+///
+/// v1.20.16 (B3): the entry is a DUAL stream (same shape as the styled-line
+/// cache entry). `vertices` carries the page-0 quads the rebuild baked into
+/// the caller's stream; `page1_vertices` carries the pane's atlas-page-1
+/// glyph quads, captured from the renderer bypass at rebuild time (they
+/// never enter `vertices` — `push_text` routes them to the bypass). Serve
+/// frames (Reuse / Throttled / rewrap-freeze) replay the sub-stream into
+/// the bypass under the SAME affine re-base as the main stream, so page-1
+/// glyphs render on every frame, not just the rebuild (the "appears once"
+/// defect the styled-line cache fix closed). Page allocation is
+/// append-only — glyphs never migrate pages — so the capture is permanent;
+/// the same atlas/font rebuild hooks that clear this map already bump the
+/// fingerprint, no new invalidation chain.
 pub(crate) struct BgBlockCache {
     pub(crate) vertices: Vec<f32>,
+    /// v1.20.16 (B3): this pane's page-1 legacy vertices (captured at
+    /// rebuild). Empty for panes whose content never left atlas page 0.
+    pub(crate) page1_vertices: Vec<f32>,
     pub(crate) fingerprint: BgBlockFingerprint,
     /// Anchor of the throttle window — refreshed on every RebuildNow, so a
     /// continuously-streaming pane rebuilds at the cadence ceiling instead

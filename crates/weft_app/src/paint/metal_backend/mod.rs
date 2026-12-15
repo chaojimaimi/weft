@@ -17,6 +17,8 @@ mod buffer_capacity;
 mod constructor;
 mod grid_instances;
 pub(crate) use buffer_capacity::LowUsageCounter;
+// v1.20.16 (B3): the shared page-1 stream upload ring (renderer field type).
+pub(crate) use grid_instances::P1StreamRing;
 
 /// v1.4.2 Phase B3: Per-pane dual-stream ranges paired with the pane's
 /// scissor rect. The Metal backend iterates this list to issue per-pane
@@ -234,7 +236,15 @@ impl MetalRenderer {
         // vertices (overlays / block view) are empty. In grid view with no
         // overlays, `vertices` is empty but `instances` carries the cells.
         // v1.4.2 Phase B3: dual-stream — check both bg + glyph streams.
-        if vertices.is_empty() && bg_instances.is_empty() && glyph_instances.is_empty() {
+        // v1.20.16 (B3): page-1 streams join the gate — a page-1-only frame
+        // must still be encoded (drained), never served by the stale blit.
+        let p1_streams_empty =
+            self.glyph_p1_stream.borrow().is_empty() && self.legacy_vertices_p1.borrow().is_empty();
+        if vertices.is_empty()
+            && bg_instances.is_empty()
+            && glyph_instances.is_empty()
+            && p1_streams_empty
+        {
             // Count fully idle frames toward low-water recovery too. Without
             // this, switching away from a one-off huge BlockView frame could
             // retain its upload rings forever because this fast path returns
@@ -361,6 +371,11 @@ impl MetalRenderer {
                 std::mem::take(&mut *self.pane_vertex_ranges.borrow_mut()),
                 &self.atlas,
                 drawable_tex_size,
+                // v1.20.16 (B3): empty here (idle gate); stash_frame only
+                // replaces its page-1 streams on a real frame, so the cache
+                // keeps the previous frame's page-1 streams with its mains.
+                std::mem::take(&mut *self.glyph_p1_stream.borrow_mut()),
+                std::mem::take(&mut *self.legacy_vertices_p1.borrow_mut()),
             );
             self.flush_core_animation_if_live_resize();
             return;
@@ -428,6 +443,10 @@ impl MetalRenderer {
         // reuses `instance_ring` (same 16-float stride as the legacy path).
         let (bg_ring_idx, bg_data_size) = self.upload_bg_ring(bg_instances);
         let (glyph_ring_idx, glyph_data_size) = self.upload_instance_ring(glyph_instances);
+        // v1.20.16 (B3): page-1 cell stream upload (shared ring; empty until
+        // atlas page 0 exhausts — zero ring traffic before that).
+        let (glyph_p1_ring_idx, glyph_p1_data_size) =
+            self.upload_p1_ring(&self.glyph_p1_stream.borrow());
 
         // v1.0 P1.5-B0: Use set_vertex_bytes for viewport uniform (8 bytes)
         // instead of allocating a new MTLBuffer every frame. This is the
@@ -595,6 +614,9 @@ impl MetalRenderer {
             glyph_instances,
             glyph_data_size,
             glyph_ring_idx,
+            // v1.20.16 (B3): page-1 stream, second draw call, page-1 pair.
+            glyph_p1_data_size,
+            glyph_p1_ring_idx,
             &vp_data,
         );
 
@@ -621,6 +643,9 @@ impl MetalRenderer {
 
             self.draw_legacy_vertex_ranges(encoder, vertices.len());
         }
+        // v1.20.16 (B3): Draw 2 epilogue — page-1 bypass stream draws in the
+        // same pass under the page-1 pair (also on only-page-1 frames).
+        self.draw_legacy_page_one_stream(encoder, &vp_data);
         encoder.end_encoding();
 
         // v1.0 P0-c: If we rendered to the offscreen, blit it to the
@@ -695,6 +720,9 @@ impl MetalRenderer {
             std::mem::take(&mut *self.pane_vertex_ranges.borrow_mut()),
             &self.atlas,
             drawable_tex_size,
+            // v1.20.16 (B3): drain the page-1 streams into the zoom cache.
+            std::mem::take(&mut *self.glyph_p1_stream.borrow_mut()),
+            std::mem::take(&mut *self.legacy_vertices_p1.borrow_mut()),
         );
         self.flush_core_animation_if_live_resize();
     }

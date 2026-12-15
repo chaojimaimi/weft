@@ -427,6 +427,18 @@ impl MetalRenderer {
             scratch_background_vertices: RefCell::new(Vec::new()),
             scratch_bg_stream: RefCell::new(Vec::new()),
             scratch_glyph_stream: RefCell::new(Vec::new()),
+            // v1.20.16 (B3): page-1 streams start empty (lazy — atlas page 1
+            // itself does not exist until page 0 exhausts) and share the
+            // triple-buffered P1StreamRing below. Fields declared in
+            // renderer.rs; this literal is their (only) construction site.
+            glyph_p1_stream: RefCell::new(Vec::new()),
+            legacy_vertices_p1: RefCell::new(Vec::new()),
+            p1_stream_ring: crate::paint::metal_backend::P1StreamRing {
+                ring: RefCell::new(Vec::new()),
+                ring_idx: Cell::new(0),
+                capacity: Cell::new(0),
+                low_usage_frames: LowUsageCounter::new(),
+            },
         }
     }
 

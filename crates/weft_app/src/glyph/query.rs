@@ -376,31 +376,42 @@ impl GlyphAtlas {
         // Step 1: Allocate atlas slot (layout only, no pixel work). Color
         // emoji get a slot in the RGBA color atlas (independent allocator);
         // everything else uses the R8 mask atlas.
-        let info = if is_emoji {
-            Self::allocate_slot(
-                is_wide,
-                self.cell_width,
-                self.cell_height,
-                self.atlas_w,
-                self.atlas_h,
-                &mut self.color_next_x,
-                &mut self.color_next_y,
-                &mut self.color_row_height,
-                true,
-            )?
-        } else {
-            Self::allocate_slot(
-                is_wide,
-                self.cell_width,
-                self.cell_height,
-                self.atlas_w,
-                self.atlas_h,
-                &mut self.next_x,
-                &mut self.next_y,
-                &mut self.row_height,
-                false,
-            )?
-        };
+        // v1.20.16 (B3): chained allocation — page 0 first, page 1 (lazy
+        // texture) on exhaustion; `None` only when BOTH pages are full.
+        let info = Self::allocate_slot_chain(
+            is_wide,
+            is_emoji,
+            self.cell_width,
+            self.cell_height,
+            self.atlas_w,
+            self.atlas_h,
+            // Disjoint-field cursor pairs keep the live `&Font` ladder
+            // borrow (taken above) borrow-check-clean (E0502).
+            if is_emoji {
+                (
+                    &mut self.color_next_x,
+                    &mut self.color_next_y,
+                    &mut self.color_row_height,
+                )
+            } else {
+                (&mut self.next_x, &mut self.next_y, &mut self.row_height)
+            },
+            if is_emoji {
+                (
+                    &mut self.color_next_x1,
+                    &mut self.color_next_y1,
+                    &mut self.color_row_height1,
+                )
+            } else {
+                (&mut self.next_x1, &mut self.next_y1, &mut self.row_height1)
+            },
+            if is_emoji {
+                &mut self.color_texture_p1
+            } else {
+                &mut self.texture_p1
+            },
+            &self.device,
+        )?;
 
         // Step 2: Rasterize the glyph once. Color emoji go through the
         // CoreText RGBA path (their own RGB is stored in the color atlas);
@@ -444,9 +455,11 @@ impl GlyphAtlas {
 
         // Step 3: Upload to Metal texture — color emoji into the RGBA atlas
         // (4 B/px), everything else into the R8 mask atlas (1 B/px).
+        // v1.20.16 (B3): the slot's page selects the texture (page-1 slots
+        // upload into the lazily created page-1 pair).
         if is_emoji {
             Self::upload_region(
-                &self.color_texture,
+                self.color_texture_for_page(info.page),
                 &pixels,
                 info.size.0,
                 info.uv_origin,
@@ -456,7 +469,7 @@ impl GlyphAtlas {
             );
         } else {
             Self::upload_region(
-                &self.texture,
+                self.mask_texture_for_page(info.page),
                 &pixels,
                 info.size.0,
                 info.uv_origin,
@@ -628,31 +641,40 @@ impl GlyphAtlas {
 
         // Allocate atlas slot (layout only). Emoji clusters go into the RGBA
         // color atlas; other clusters (CJK+combining marks) use the R8 atlas.
-        let info = if color_emoji {
-            Self::allocate_slot(
-                is_wide,
-                self.cell_width,
-                self.cell_height,
-                self.atlas_w,
-                self.atlas_h,
-                &mut self.color_next_x,
-                &mut self.color_next_y,
-                &mut self.color_row_height,
-                true,
-            )?
-        } else {
-            Self::allocate_slot(
-                is_wide,
-                self.cell_width,
-                self.cell_height,
-                self.atlas_w,
-                self.atlas_h,
-                &mut self.next_x,
-                &mut self.next_y,
-                &mut self.row_height,
-                false,
-            )?
-        };
+        // v1.20.16 (B3): chained allocation — page 0 first, page 1 on
+        // exhaustion (see `allocate_slot_chain`).
+        let info = Self::allocate_slot_chain(
+            is_wide,
+            color_emoji,
+            self.cell_width,
+            self.cell_height,
+            self.atlas_w,
+            self.atlas_h,
+            if color_emoji {
+                (
+                    &mut self.color_next_x,
+                    &mut self.color_next_y,
+                    &mut self.color_row_height,
+                )
+            } else {
+                (&mut self.next_x, &mut self.next_y, &mut self.row_height)
+            },
+            if color_emoji {
+                (
+                    &mut self.color_next_x1,
+                    &mut self.color_next_y1,
+                    &mut self.color_row_height1,
+                )
+            } else {
+                (&mut self.next_x1, &mut self.next_y1, &mut self.row_height1)
+            },
+            if color_emoji {
+                &mut self.color_texture_p1
+            } else {
+                &mut self.texture_p1
+            },
+            &self.device,
+        )?;
 
         let glyph_w = if is_wide {
             self.cell_width * 2
@@ -705,9 +727,10 @@ impl GlyphAtlas {
             }
         };
 
+        // v1.20.16 (B3): the slot's page selects the upload texture.
         if color_emoji {
             Self::upload_region(
-                &self.color_texture,
+                self.color_texture_for_page(info.page),
                 &pixels,
                 info.size.0,
                 info.uv_origin,
@@ -717,7 +740,7 @@ impl GlyphAtlas {
             );
         } else {
             Self::upload_region(
-                &self.texture,
+                self.mask_texture_for_page(info.page),
                 &pixels,
                 info.size.0,
                 info.uv_origin,

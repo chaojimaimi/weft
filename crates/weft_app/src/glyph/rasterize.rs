@@ -23,6 +23,11 @@ impl GlyphAtlas {
     ///
     /// v1.10.4: `is_color` selects the RGBA color atlas (and its independent
     /// allocator cursor) for color emoji; otherwise the R8 mask atlas.
+    ///
+    /// v1.20.16 (B3): `page` records which atlas page the slot belongs to.
+    /// UVs stay normalized within their page; the caller routes the pixel
+    /// upload (and, at draw time, the vertex stream + texture binding) by
+    /// this page.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn allocate_slot(
         is_wide: bool,
@@ -34,6 +39,7 @@ impl GlyphAtlas {
         next_y: &mut u32,
         row_height: &mut u32,
         is_color: bool,
+        page: u8,
     ) -> Option<GlyphInfo> {
         let glyph_w = if is_wide { cell_w * 2 } else { cell_w };
 
@@ -64,7 +70,77 @@ impl GlyphAtlas {
             uv_size,
             size: (glyph_w, cell_h),
             is_color,
+            page,
         })
+    }
+
+    /// v1.20.16 (B3): chained slot allocation — try page 0 first; on
+    /// exhaustion fall through to page 1 (creating its texture on first
+    /// use). `None` now only means BOTH pages are full (the documented
+    /// ~2x capacity limit). NO seeding: page 1 is a fresh zeroed texture
+    /// and its cursors start at (0, 0) — the correct behavior for a page
+    /// that carries no page-0 content (plan §2.1 geometric proof: page 0's
+    /// exhausted cursor is frozen post-wrap with less than a cell of slack,
+    /// so a continuation AND a seeded copy are both unfixable; forbidden).
+    ///
+    /// Associated-fn form (like `allocate_slot`) taking the cursor fields
+    /// EXPLICITLY: call sites pass field-precise disjoint borrows, which
+    /// keeps the call compatible with the live `&Font` ladder borrow that
+    /// feeds the rasterization step right after (a `&mut self` method would
+    /// collide with it, E0502).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn allocate_slot_chain(
+        is_wide: bool,
+        is_color: bool,
+        cell_w: u32,
+        cell_h: u32,
+        atlas_w: u32,
+        atlas_h: u32,
+        page0_cursors: (&mut u32, &mut u32, &mut u32),
+        page1_cursors: (&mut u32, &mut u32, &mut u32),
+        texture_p1: &mut Option<metal::Texture>,
+        device: &Device,
+    ) -> Option<GlyphInfo> {
+        let (next_x, next_y, row_height) = page0_cursors;
+        if let Some(info) = Self::allocate_slot(
+            is_wide, cell_w, cell_h, atlas_w, atlas_h, next_x, next_y, row_height, is_color, 0,
+        ) {
+            return Some(info);
+        }
+        // Lazy page-1 creation: only the texture KIND that overflowed is
+        // created (a mask-only overflow never pays for a color page-1).
+        if texture_p1.is_none() {
+            *texture_p1 = Some(if is_color {
+                Self::create_color_texture(device, atlas_w, atlas_h)
+            } else {
+                Self::create_texture(device, atlas_w, atlas_h)
+            });
+            tracing::info!(
+                kind = if is_color { "color" } else { "mask" },
+                w = atlas_w,
+                h = atlas_h,
+                "glyph atlas page 0 exhausted; allocated page-1 texture"
+            );
+        }
+        let (next_x, next_y, row_height) = page1_cursors;
+        Self::allocate_slot(
+            is_wide, cell_w, cell_h, atlas_w, atlas_h, next_x, next_y, row_height, is_color, 1,
+        )
+    }
+
+    /// v1.20.16 (B3): texture that hosts `page`'s R8 mask pixels — the
+    /// upload-side selector paired with `upload_region`. Falls back to the
+    /// page-0 texture when page 1 was never allocated (callers only reach
+    /// page 1 after `allocate_slot_chain` created it, so the fallback is a
+    /// defensive default, never a live path).
+    pub(super) fn mask_texture_for_page(&self, page: u8) -> &metal::Texture {
+        self.texture_for_binding(page)
+    }
+
+    /// v1.20.16 (B3): texture that hosts `page`'s RGBA color pixels
+    /// (upload-side selector; see [`Self::mask_texture_for_page`]).
+    pub(super) fn color_texture_for_page(&self, page: u8) -> &metal::Texture {
+        self.color_texture_for_binding(page)
     }
 
     /// Compute the rasterization transform for a glyph.
@@ -315,6 +391,8 @@ impl GlyphAtlas {
             // Init-time pre-rasterization only covers ASCII + UI symbols,
             // which all live in the R8 mask atlas.
             is_color: false,
+            // Init always runs on page 0 (page 1 does not exist yet).
+            page: 0,
         })
     }
 

@@ -162,6 +162,7 @@ fn frozen_serve_follows_pane_rect_and_identity_stays_byte_exact() {
         9100,
         crate::renderer::bg_block_cache::BgBlockCache {
             vertices: baked.clone(),
+            page1_vertices: Vec::new(),
             fingerprint: crate::renderer::bg_block_cache::BgBlockFingerprint {
                 live_output_version: 1,
                 screen_head_lines: 0,
@@ -316,6 +317,7 @@ fn bg_fingerprint_tracks_grid_revision_while_grid_render_flag_on() {
         9200,
         crate::renderer::bg_block_cache::BgBlockCache {
             vertices: baked.clone(),
+            page1_vertices: Vec::new(),
             fingerprint: crate::renderer::bg_block_cache::BgBlockFingerprint {
                 live_output_version: revision,
                 screen_head_lines: terminal.screen_head_lines(),
@@ -428,6 +430,7 @@ fn bg_fingerprint_toggle_invalidates_on_complete_block_overlay_flip() {
         9300,
         crate::renderer::bg_block_cache::BgBlockCache {
             vertices: baked.clone(),
+            page1_vertices: Vec::new(),
             fingerprint: crate::renderer::bg_block_cache::BgBlockFingerprint {
                 live_output_version: crate::paint::region_cache::live_output_version_source(
                     &terminal,

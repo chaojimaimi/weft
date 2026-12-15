@@ -438,4 +438,29 @@ pub struct MetalRenderer {
     pub(crate) scratch_background_vertices: RefCell<Vec<f32>>,
     pub(crate) scratch_bg_stream: RefCell<Vec<f32>>,
     pub(crate) scratch_glyph_stream: RefCell<Vec<f32>>,
+    /// v1.20.16 (B3 atlas paging): page-1 glyph instances of the CELL
+    /// pipeline (Draw 1). Filled during `build_grid_instances` /
+    /// `build_grid_instances_for_background_pane` when a resolved glyph
+    /// lives on atlas page 1; drawn by a second instanced draw call under
+    /// the page-1 texture pair, then drained into the zoom frame cache at
+    /// encode. Empty in every session that never exhausts atlas page 0.
+    /// Renderer-held (not a frame scratch param) because the stream is
+    /// routed inside the pure-logic serializer (`push_row_instances`) and
+    /// the segment-construction call sites must stay signature-stable.
+    pub(crate) glyph_p1_stream: RefCell<Vec<f32>>,
+    /// v1.20.16 (B3): page-1 bypass stream of the LEGACY pipeline (Draw 2).
+    /// `push_text_with_height_inner` routes page-1 glyph quads here instead
+    /// of the caller's vertex Vec (public `push_text*` signatures unchanged
+    /// — the plan's bypass-stream design), styled-cache replay and
+    /// background-block-pane serve frames route their entries' page-1
+    /// sub-streams here too, and Draw 2 drains it with a second draw call
+    /// under the page-1 bindings. Drained every frame (encode step), same
+    /// lifetime as the main legacy stream.
+    pub(crate) legacy_vertices_p1: RefCell<Vec<f32>>,
+    /// v1.20.16 (B3): SIX-slot upload ring shared by the two page-1 streams
+    /// above (same pattern as `vertex_buffer_ring`). Depth 6, not the legacy
+    /// 3: both streams upload per frame, so 3 slots would halve the GPU
+    /// latency margin (see `P1StreamRing` / P2-1). Empty until atlas page 0
+    /// exhausts, so the common session never allocates it.
+    pub(crate) p1_stream_ring: crate::paint::metal_backend::P1StreamRing,
 }

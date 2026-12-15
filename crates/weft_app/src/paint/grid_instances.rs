@@ -69,10 +69,13 @@ impl BgInstance {
 
 /// UV resolver passed to [`GridInstanceBatch::push_row`]. Returns the
 /// glyph's UV rect plus whether the glyph lives in the RGBA color atlas
-/// (v1.10.4 color emoji → fg.a=2.0 sentinel in the emitted instance).
-/// The `'a` lifetime lets callers pass closures borrowing the renderer.
+/// (v1.10.4 color emoji → fg.a=2.0 sentinel in the emitted instance), and
+/// (v1.20.16 B3) the ATLAS PAGE the glyph lives in — the serializer routes
+/// page-1 instances into the separate page-1 stream so each page's glyphs
+/// are drawn under their own texture binding. The `'a` lifetime lets callers
+/// pass closures borrowing the renderer.
 pub(crate) type ResolveUv<'a> =
-    dyn Fn(char, Option<&str>, crate::glyph::GlyphStyle) -> ([f32; 4], bool) + 'a;
+    dyn Fn(char, Option<&str>, crate::glyph::GlyphStyle) -> ([f32; 4], bool, u8) + 'a;
 
 /// A glyph instance before UV resolution. The caller resolves UVs from
 /// the glyph atlas during serialization ([`GridInstanceBatch::push_row`]).
@@ -151,6 +154,10 @@ pub(crate) struct GridInstanceBatch {
     pub bg_stream: Vec<f32>,
     /// Flat glyph instance buffer: 16 floats per content/decoration cell.
     pub glyph_stream: Vec<f32>,
+    /// v1.20.16 (B3): page-1 glyph instances — same 16-float stride, drawn
+    /// under the page-1 texture pair (separate draw call). Empty for every
+    /// session that never exhausts page 0.
+    pub glyph_p1_stream: Vec<f32>,
 }
 
 impl GridInstanceBatch {
@@ -163,6 +170,8 @@ impl GridInstanceBatch {
         Self {
             bg_stream: Vec::with_capacity(bg_cap),
             glyph_stream: Vec::with_capacity(glyph_cap),
+            // v1.20.16 (B3): empty until a page-1 glyph serializes (lazy).
+            glyph_p1_stream: Vec::new(),
         }
     }
 
@@ -203,6 +212,7 @@ impl GridInstanceBatch {
         push_row_instances(
             &mut self.bg_stream,
             &mut self.glyph_stream,
+            &mut self.glyph_p1_stream,
             row,
             y_offset_px,
             resolve_uv,
@@ -230,6 +240,7 @@ impl GridInstanceBatch {
 pub(crate) fn push_row_instances(
     bg_out: &mut Vec<f32>,
     glyph_out: &mut Vec<f32>,
+    glyph_p1_out: &mut Vec<f32>,
     row: &GridRowInstances,
     y_offset_px: f32,
     resolve_uv: &ResolveUv<'_>,
@@ -253,7 +264,7 @@ pub(crate) fn push_row_instances(
                 cluster,
                 style,
             } => {
-                let (uv, is_color) = resolve_uv(*ch, cluster.as_deref(), *style);
+                let (uv, is_color, page) = resolve_uv(*ch, cluster.as_deref(), *style);
                 // fg.a = 2.0 sentinel (normal fg alpha ≤ 1.0): the shader
                 // detects color-atlas glyphs via `fg.a >= 1.5` and samples
                 // color_atlas instead of tinting the mask with fg.
@@ -261,10 +272,22 @@ pub(crate) fn push_row_instances(
                 let mut shifted = *dst;
                 shifted[1] += glyph_floor;
                 shifted[3] += glyph_floor;
-                push_cell_instance(glyph_out, shifted, uv, fg, [0.0; 4]);
+                // v1.20.16 (B3): the glyph's atlas page selects the stream.
+                // A page-1 UV under the page-0 binding would sample some
+                // other glyph's ink (both pages fill the same UV space) —
+                // worse than blank — so the streams MUST stay split and each
+                // draw call binds its own page's texture pair.
+                // (Reborrowed per iteration — `&mut T` is not `Copy`.)
+                let stream: &mut Vec<f32> = if page == 0 {
+                    &mut *glyph_out
+                } else {
+                    &mut *glyph_p1_out
+                };
+                push_cell_instance(stream, shifted, uv, fg, [0.0; 4]);
             }
             GlyphInstance::Decoration { dst, color } => {
-                // UV [0,0,0,1] → mask=0 → only bg (color) shows.
+                // UV [0,0,0,1] → mask=0 → only bg (color) shows. Page-agnostic
+                // (never samples glyph ink) — stays on the page-0 stream.
                 let mut shifted = *dst;
                 shifted[1] += glyph_floor;
                 shifted[3] += glyph_floor;
@@ -274,6 +297,12 @@ pub(crate) fn push_row_instances(
     }
     let glyph_end = glyph_out.len();
 
+    // v1.20.16 (B3): page-1 instances are NOT tracked as per-pane sub-ranges
+    // here — `PaneInstanceRanges` is constructed from these float offsets at
+    // the frame's segment-construction sites, and the page-1 stream is
+    // renderer-held and global. `draw_grid_instances` draws the page-1 stream
+    // under each pane's scissor rect instead (positions are absolute, so the
+    // scissor isolates each pane's own instances — see the draw-side comment).
     PaneInstanceRanges {
         bg_range: (bg_start, bg_end),
         glyph_range: (glyph_start, glyph_end),

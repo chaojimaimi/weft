@@ -21,6 +21,12 @@ pub(crate) struct FrameCache {
     pub(super) vertices: Vec<f32>,
     pub(super) bg_stream: Vec<f32>,
     pub(super) glyph_stream: Vec<f32>,
+    /// v1.20.16 (B3): page-1 cell glyph instances of the stashed frame —
+    /// drawn under the page-1 texture pair by the lean encode.
+    pub(super) glyph_p1_stream: Vec<f32>,
+    /// v1.20.16 (B3): page-1 legacy bypass vertices of the stashed frame —
+    /// drawn under the page-1 texture pair after the main vertex stream.
+    pub(super) legacy_vertices_p1: Vec<f32>,
     pub(super) clear_color: (f64, f64, f64, f64),
     /// Viewport (physical px) the cached streams were built for. The lean
     /// encode reuses it verbatim as the NDC space: content stays 1:1 anchored
@@ -49,6 +55,11 @@ pub(crate) struct FrameCache {
     pub(super) sampler: Option<metal::SamplerState>,
     pub(super) atlas_texture: Option<metal::Texture>,
     pub(super) color_texture: Option<metal::Texture>,
+    /// v1.20.16 (B3): page-1 texture handles — refreshed alongside the
+    /// page-0 pair on every real (replaced) frame (same H-1 rationale: the
+    /// streams' page-1 UVs must pair with the atlas they were built for).
+    pub(super) atlas_texture_p1: Option<metal::Texture>,
+    pub(super) color_texture_p1: Option<metal::Texture>,
     pub(super) index_buffer: Option<metal::Buffer>,
     /// `presentsWithTransaction` bind state (E-2): `Some(bind instant)` while
     /// the cached layer is bound to the current CA transaction.
@@ -61,6 +72,8 @@ impl FrameCache {
             vertices: Vec::new(),
             bg_stream: Vec::new(),
             glyph_stream: Vec::new(),
+            glyph_p1_stream: Vec::new(),
+            legacy_vertices_p1: Vec::new(),
             clear_color: (0.0, 0.0, 0.0, 1.0),
             viewport: (0.0, 0.0),
             pane_instance_ranges: Vec::new(),
@@ -77,6 +90,8 @@ impl FrameCache {
             sampler: None,
             atlas_texture: None,
             color_texture: None,
+            atlas_texture_p1: None,
+            color_texture_p1: None,
             index_buffer: None,
             tx_bound_since: None,
         }
@@ -179,6 +194,12 @@ pub(super) fn set_layer_transaction(cache: &FrameCache, bound: bool) -> bool {
 /// frame rule. On a full frame the atlas texture handles are refreshed from
 /// the live renderer's atlas (H-1); on an idle frame they stay paired with
 /// the kept streams. Also sweeps a stale transaction bind (M-2).
+///
+/// v1.20.16 (B3): the two page-1 streams + page-1 texture handles follow the
+/// same rule — assigned ONLY on a replaced frame, so an idle frame (whose
+/// handed-in page-1 streams are always empty) keeps the previous frame's
+/// page-1 content paired with its kept main streams. `apply_stash` itself
+/// keeps its exact signature (the zoom policy tests exercise it directly).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn stash_frame(
     vertices: Vec<f32>,
@@ -190,6 +211,8 @@ pub(crate) fn stash_frame(
     pane_vertex_ranges: Vec<(Rect, Range<usize>)>,
     atlas: &GlyphAtlas,
     drawable_tex_size: (f32, f32),
+    glyph_p1_stream: Vec<f32>,
+    legacy_vertices_p1: Vec<f32>,
 ) {
     let mut cache = lock();
     let replaced = cache.apply_stash(
@@ -208,6 +231,11 @@ pub(crate) fn stash_frame(
         // outlive the atlas the streams' UVs were built for.
         cache.atlas_texture = Some(atlas.texture().clone());
         cache.color_texture = Some(atlas.color_texture().clone());
+        // v1.20.16 (B3): page-1 handles + streams ride the same gate.
+        cache.atlas_texture_p1 = Some(atlas.texture_for_binding(1).clone());
+        cache.color_texture_p1 = Some(atlas.color_texture_for_binding(1).clone());
+        cache.glyph_p1_stream = glyph_p1_stream;
+        cache.legacy_vertices_p1 = legacy_vertices_p1;
     }
     expire_stale_tx_bind(&mut cache);
 }

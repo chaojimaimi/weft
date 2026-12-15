@@ -1,8 +1,12 @@
 //! Glyph atlas: rasterize glyphs with font-kit, pack into a Metal texture.
 //! v0.2: Dynamic atlas for CJK support. Linear fill with NO eviction and NO
 //! automatic rebuild: the atlas is a fixed 2048×2048 texture (see `new`);
-//! when its slots are exhausted `allocate_slot` returns `None` and those
-//! glyphs render blank for the window's lifetime. (AUDIT_v1.10.39: this
+//! v1.20.16 (B3 atlas paging): when page 0's slots are exhausted, new glyphs
+//! fall through to a lazily created SECOND page (fresh texture pair, cursor
+//! from (0,0) — no seeding; see rasterize.rs `allocate_slot_chain` and the
+//! plan §2.1 geometric proof why seeding is unfixable). Only when BOTH pages
+//! are full does `allocate_slot` return `None` (glyph renders blank for the
+//! window's lifetime — documented ~2× capacity limit). (AUDIT_v1.10.39: this
 //! header used to claim "LRU eviction", which the implementation never had.
 //! v1.13.13 FIX-B: the cluster cache's LRU eviction was removed too — every
 //! unique cluster rasterizes exactly once, matching the scalar cache.)
@@ -14,6 +18,7 @@
 //! - `atlas` — UV coordinate helpers
 //! - `special` — procedural terminal glyphs (box drawing, block elements)
 //! - `tests` — device-free rasterization and transform probes
+//! - `atlas_page_tests` — v1.20.16 B3 page-1 overflow/pixel suites
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -24,6 +29,8 @@ use tracing::info;
 use weft_core::config::FontConfig;
 
 mod atlas;
+#[cfg(test)]
+mod atlas_page_tests;
 mod cluster;
 mod fallback_tests;
 mod font;
@@ -104,6 +111,21 @@ pub struct GlyphAtlas {
     /// layout dense). UVs live in [0,1] of whichever texture `GlyphInfo`
     /// points into, selected by `GlyphInfo::is_color`.
     color_texture: metal::Texture,
+    /// v1.20.16 (B3 atlas paging): the device is retained so the page-1
+    /// texture pair can be created lazily on the FIRST page-1 allocation
+    /// (a session that never fills page 0 never pays the extra VRAM).
+    /// Verified feasible in the withdrawn v1.20.15 attempt: `new` is the
+    /// single construction funnel, and rebuilds (`update_scale` /
+    /// `rebuild_atlas`) recreate the whole struct including this field.
+    device: Device,
+    /// v1.20.16 (B3): page-1 R8 mask texture. `None` until page 0's mask
+    /// allocator is exhausted (`allocate_slot_chain` creates it then). A
+    /// FRESH zeroed texture — it carries no page-0 pixels, and its cursor
+    /// starts at (0, 0); seeding it from page 0 is geometrically unfixable
+    /// (plan §2.1) and forbidden.
+    texture_p1: Option<metal::Texture>,
+    /// v1.20.16 (B3): page-1 RGBA color texture (lazy, see `texture_p1`).
+    color_texture_p1: Option<metal::Texture>,
     /// v1.10.12: glyph cache keyed by `(char, style key)` — each SGR style
     /// variant is a distinct atlas entry (regular / bold / italic /
     /// bold-italic) so styled text samples the correct face.
@@ -148,10 +170,21 @@ pub struct GlyphAtlas {
     next_y: u32,
     /// Row height for current atlas row.
     row_height: u32,
+    /// v1.20.16 (B3): page-1 mask allocator cursor. Initialized to (0, 0,
+    /// 0) — page 1 is a fresh texture and growing from the origin is the
+    /// CORRECT behavior for a page that carries no page-0 content (the
+    /// opposite of the seeded-page trap the plan's §2.1 proof retired).
+    next_x1: u32,
+    next_y1: u32,
+    row_height1: u32,
     /// v1.10.4: independent allocator cursor for the RGBA color atlas.
     color_next_x: u32,
     color_next_y: u32,
     color_row_height: u32,
+    /// v1.20.16 (B3): page-1 color allocator cursor ((0, 0, 0) — fresh page).
+    color_next_x1: u32,
+    color_next_y1: u32,
+    color_row_height1: u32,
     /// Primary font (Menlo for Latin).
     primary_font: Font,
     /// v1.10.12: Style-variant primary fonts (bold / italic / bold-italic).
@@ -240,7 +273,45 @@ impl GlyphAtlas {
     ///
     /// Uses `device` to create the atlas texture. `font_config` supplies the
     /// primary/CJK/emoji family names, point size, and line-height factor.
+    ///
+    /// v1.20.16 (B3): this constructor is the SINGLE FUNNEL for the test
+    /// atlas-size hook — all three production rebuild points (startup
+    /// `MetalRenderer::build_paint_core`, `update_scale`, `rebuild_atlas`)
+    /// construct the atlas through here, so `WEFT_TEST_ATLAS_SIZE` is read
+    /// exactly once per rebuild and a mid-session font change cannot silently
+    /// revert to 2048. Unset/invalid env → 2048 (zero behavior change).
     pub fn new(device: &Device, font_config: &FontConfig, scale_factor: f64) -> Self {
+        let atlas_size = std::env::var("WEFT_TEST_ATLAS_SIZE")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&d| (128..=2048).contains(&d) && d.is_power_of_two())
+            .unwrap_or(2048);
+        Self::build(device, font_config, scale_factor, atlas_size)
+    }
+
+    /// v1.20.16 (B3): headless-test constructor with an explicit atlas size.
+    /// Tests MUST use this instead of the env var — `std::env` is process
+    /// global, and cargo runs suites in parallel threads, so env-based sizing
+    /// would race across tests. `pub(crate)` + `#[cfg(test)]` keeps it out of
+    /// the production surface.
+    #[cfg(test)]
+    pub(crate) fn new_with_atlas_size(
+        device: &Device,
+        font_config: &FontConfig,
+        scale_factor: f64,
+        atlas_size: u32,
+    ) -> Self {
+        Self::build(device, font_config, scale_factor, atlas_size)
+    }
+
+    /// Shared constructor body (`new` + the test-only sized constructor).
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        device: &Device,
+        font_config: &FontConfig,
+        scale_factor: f64,
+        atlas_size: u32,
+    ) -> Self {
         // Primary font — resolved by family name, falling back to the bundled
         // Menlo path (guaranteed on macOS). A missing primary is fatal.
         let primary_font = resolve_font(&font_config.family, &["/System/Library/Fonts/Menlo.ttc"])
@@ -312,8 +383,10 @@ impl GlyphAtlas {
         );
 
         // Larger atlas for CJK support: 2048x2048
-        let atlas_w: u32 = 2048;
-        let atlas_h: u32 = 2048;
+        // v1.20.16 (B3): overridable for headless paging tests via the
+        // `WEFT_TEST_ATLAS_SIZE` funnel in `new` (never env in tests).
+        let atlas_w: u32 = atlas_size;
+        let atlas_h: u32 = atlas_size;
 
         // Create atlas pixel buffer (R8 format, zero-initialized)
         let mut atlas_pixels = vec![0u8; (atlas_w * atlas_h) as usize];
@@ -428,6 +501,11 @@ impl GlyphAtlas {
         Self {
             texture,
             color_texture,
+            // v1.20.16 (B3): page 1 starts ABSENT (lazy) and its cursors at
+            // (0, 0) — a fresh page grows from the origin (plan §2.1).
+            device: device.clone(),
+            texture_p1: None,
+            color_texture_p1: None,
             cache,
             ascii,
             cluster_cache: HashMap::new(),
@@ -440,9 +518,15 @@ impl GlyphAtlas {
             next_x,
             next_y,
             row_height,
+            next_x1: 0,
+            next_y1: 0,
+            row_height1: 0,
             color_next_x: 0,
             color_next_y: 0,
             color_row_height: 0,
+            color_next_x1: 0,
+            color_next_y1: 0,
+            color_row_height1: 0,
             primary_font,
             bold_font,
             italic_font,
@@ -474,5 +558,37 @@ impl GlyphAtlas {
     /// `GlyphInfo::is_color` is set (via the fg.a sentinel).
     pub fn color_texture(&self) -> &metal::Texture {
         &self.color_texture
+    }
+
+    /// v1.20.16 (B3): encoder-side binding selector — the page-`page` R8
+    /// mask texture for fragment texture slot 0. The shader is UNCHANGED:
+    /// paging rebinds the same two texture slots per draw call instead of
+    /// adding a texture array (plan red line: shader + strides zero diff).
+    /// Falls back to the page-0 texture if page 1 was never allocated —
+    /// draw paths only bind page 1 when a page-1 vertex stream is non-empty,
+    /// which implies the texture exists, so the fallback is defensive only.
+    pub fn texture_for_binding(&self, page: u8) -> &metal::Texture {
+        if page == 0 {
+            return &self.texture;
+        }
+        self.texture_p1.as_ref().unwrap_or(&self.texture)
+    }
+
+    /// v1.20.16 (B3): encoder-side binding selector for the RGBA color
+    /// atlas (fragment texture slot 1); see [`Self::texture_for_binding`].
+    pub fn color_texture_for_binding(&self, page: u8) -> &metal::Texture {
+        if page == 0 {
+            return &self.color_texture;
+        }
+        self.color_texture_p1
+            .as_ref()
+            .unwrap_or(&self.color_texture)
+    }
+
+    /// v1.20.16 (B3): the page-1 R8 mask texture, if allocated. Test/read
+    /// surface for the paging suites (pixel read-back via Shared storage).
+    #[cfg(test)]
+    pub(crate) fn page_one_mask_texture(&self) -> Option<&metal::Texture> {
+        self.texture_p1.as_ref()
     }
 }

@@ -17,6 +17,14 @@ pub struct GlyphInfo {
     /// alpha-mask atlas. Color glyphs carry their own RGB; the instance's
     /// `fg` is ignored (a sentinel alpha encodes this to the shader).
     pub is_color: bool,
+    /// v1.20.16 (B3 atlas paging): which atlas PAGE the glyph lives in.
+    /// Page 0 is the original texture pair; page 1 is the lazily created
+    /// second pair a glyph falls through to when page 0's allocator is
+    /// exhausted. UV semantics are unchanged — `uv_origin`/`uv_size` stay
+    /// normalized WITHIN their page, so every consumer must pair a glyph's
+    /// UVs with the texture selected by this page (draw-time split streams;
+    /// mixing pages under one binding samples another glyph's ink).
+    pub page: u8,
 }
 
 /// Return UVs spanning the centers of the slot's first and last pixels.

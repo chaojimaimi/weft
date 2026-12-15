@@ -7,6 +7,7 @@ use crate::paint::primitives::{
 use crate::paint::styled_line_cache::{
     palette_fingerprint, translate_and_append_shifts_only_xy, StyledLineCache, StyledLineCacheKey,
 };
+use crate::paint::text::TextVertexSink;
 use crate::paint::underline::{underline_rects, MAX_UNDERLINE_RECTS};
 use crate::renderer::MetalRenderer;
 use unicode_segmentation::UnicodeSegmentation;
@@ -237,53 +238,81 @@ impl MetalRenderer {
             ],
         };
 
-        // Try cache hit first.
-        if let Some(cached) = cache
+        // Try cache hit first. v1.20.16 (B3): two streams replay — main
+        // into the caller's Vec, page-1 into the renderer bypass (page-1
+        // bindings); page-1 glyphs survive every frame, not just the bake.
+        if let Some(hit) = cache
             .borrow_mut()
             .lookup(&key, &source, key_input.styled.as_ref())
         {
-            translate_and_append_shifts_only_xy(vertices, &cached, paint.x, paint.y);
+            translate_and_append_shifts_only_xy(vertices, &hit.vertices, paint.x, paint.y);
+            self.replay_page_one_into_bypass(&hit.page1_vertices, paint.x, paint.y);
             return;
         }
 
-        // Miss: build into a local Vec at origin (0, 0). We construct a
-        // paint copy with x=0, y=0 so the existing push_block_output_text
-        // writes vertices in local coordinates suitable for caching.
-        // clip_bottom = INFINITY: the caller already screened this row into
-        // the visible band (§A1-2 above), and cached content is unclipped.
+        // Miss: build into LOCAL Vecs at origin (0, 0) (row pre-screened
+        // §A1-2). v1.20.16 (B3): `Dual` sink — page-1 glyphs land in the
+        // ENTRY's OWN sub-Vec (`local_p1`), not the renderer bypass, so
+        // every replay stays complete.
         let mut local = Vec::new();
-        self.push_block_output_text(
-            &mut local,
-            BlockOutputTextPaint {
-                x: 0.0,
-                y: 0.0,
-                text: paint.text,
-                semantic_text: paint.semantic_text,
-                style: paint.style,
-                char_offset: paint.char_offset,
-                fallback: paint.fallback,
-                canvas: paint.canvas,
-                selection: paint.selection,
-                selection_painted: paint.selection_painted,
-                max_cols: paint.max_cols,
-                palette: paint.palette,
-                row_pitch: paint.row_pitch,
-                clip_bottom: f32::INFINITY,
+        let mut local_p1 = Vec::new();
+        let (bake_x, bake_y) = (paint.x, paint.y);
+        let bake_paint = BlockOutputTextPaint {
+            x: 0.0,
+            y: 0.0,
+            clip_bottom: f32::INFINITY,
+            ..paint
+        };
+        self.push_block_output_text_with_sink(
+            TextVertexSink::Dual {
+                main: &mut local,
+                page1: &mut local_p1,
             },
+            bake_paint,
         );
 
-        // Insert into cache (FIFO eviction handles byte budget).
-        cache
-            .borrow_mut()
-            .insert(key, Arc::clone(&source), key_input.styled, local.clone());
+        // Insert (FIFO eviction; byte budget on BOTH streams' sum).
+        cache.borrow_mut().insert_dual(
+            key,
+            Arc::clone(&source),
+            key_input.styled,
+            local.clone(),
+            local_p1.clone(),
+        );
 
         // Translate local vertices to (x, y) and append to the main Vec.
-        translate_and_append_shifts_only_xy(vertices, &local, paint.x, paint.y);
+        translate_and_append_shifts_only_xy(vertices, &local, bake_x, bake_y);
+        // v1.20.16 (B3): the bake frame shows page-1 via the same bypass.
+        self.replay_page_one_into_bypass(&local_p1, bake_x, bake_y);
+    }
+
+    /// v1.20.16 (B3): bake frame + replay share this — translate a LOCAL
+    /// page-1 sub-stream into the renderer bypass (Draw 2 pairs it with
+    /// the page-1 texture bindings).
+    fn replay_page_one_into_bypass(&self, page1: &[f32], x: f32, y: f32) {
+        if page1.is_empty() {
+            return;
+        }
+        let mut bypass = self.legacy_vertices_p1.borrow_mut();
+        translate_and_append_shifts_only_xy(&mut bypass, page1, x, y);
     }
 
     pub(super) fn push_block_output_text(
         &self,
         vertices: &mut Vec<f32>,
+        paint: BlockOutputTextPaint<'_>,
+    ) {
+        // v1.20.16 (B3): public signature unchanged — page-1 glyphs route
+        // to the renderer bypass via the Bypass sink.
+        self.push_block_output_text_with_sink(TextVertexSink::Bypass { main: vertices }, paint);
+    }
+
+    /// v1.20.16 (B3): sink-taking body of [`Self::push_block_output_text`].
+    /// The bake calls it with `Dual` (page-1 → the entry's own sub-Vec);
+    /// every other path rides the `Bypass` wrapper (page-1 → renderer bypass).
+    pub(super) fn push_block_output_text_with_sink(
+        &self,
+        mut sink: crate::paint::text::TextVertexSink<'_>,
         paint: BlockOutputTextPaint<'_>,
     ) {
         let cw = self.cell_width() as f32;
@@ -406,8 +435,9 @@ impl MetalRenderer {
             if let Some(background) = bg_final.filter(|_| !in_selection) {
                 let cell_width = width as f32 * cw;
                 // v1.14.2 (A1): hard bottom clip — same semantics as glyphs.
+                let main = sink.main(); // B3: page-agnostic → MAIN stream.
                 clip::push_quad_clipped(
-                    vertices,
+                    main,
                     [x, paint.y, x + cell_width, paint.y + paint.row_pitch],
                     [0.0; 4],
                     [0.0; 4],
@@ -430,8 +460,10 @@ impl MetalRenderer {
                 // the wide color emoji instead of a split narrow base char.
                 // v1.14.2 (A1): clipped variant — the boundary row keeps its
                 // upper part instead of bleeding past content_bottom.
-                self.push_text_with_height_clipped(
-                    vertices,
+                // v1.20.16 (B3): the sink flows into the shared emitter so
+                // page-1 glyphs land in the right stream per path.
+                self.push_text_with_height_inner(
+                    &mut sink,
                     [x, paint.y],
                     grapheme,
                     fg_final,
@@ -440,7 +472,7 @@ impl MetalRenderer {
                     // v1.10.12: bold/italic SGR styles select the atlas face
                     // in block history, matching the live grid path.
                     crate::glyph::GlyphStyle::from_flags(flags),
-                    paint.clip_bottom,
+                    Some(paint.clip_bottom),
                 );
             }
 
@@ -485,11 +517,12 @@ impl MetalRenderer {
                     paint.palette,
                     fg_final,
                 );
+                let main = sink.main(); // B3: decorations → MAIN stream.
                 for rect in rects.iter().take(n) {
                     // v1.14.2 (A1): underline bars sit at the band's bottom —
                     // exactly where the boundary row crops.
                     clip::push_quad_clipped(
-                        vertices,
+                        main,
                         *rect,
                         [0.0; 4],
                         [0.0; 4],
@@ -500,8 +533,9 @@ impl MetalRenderer {
             }
             if flags.contains(CellFlags::STRIKETHROUGH) {
                 let strike_y = paint.y + paint.row_pitch * 0.5 - 1.0;
+                let main = sink.main(); // B3: page-agnostic strike quad.
                 clip::push_quad_clipped(
-                    vertices,
+                    main,
                     [x, strike_y, x + cell_width, strike_y + 2.0],
                     [0.0; 4],
                     [0.0; 4],
@@ -757,3 +791,9 @@ mod n2_tests;
 #[cfg(test)]
 #[path = "style_wrap_width_tests.rs"]
 mod wrap_width_tests;
+
+// v1.20.16 (B3): legacy-pipeline atlas-paging suites (stream split + two-
+// frame replay guard) — companion file for the same line-budget reason.
+#[cfg(test)]
+#[path = "style_page_tests.rs"]
+mod page_tests;

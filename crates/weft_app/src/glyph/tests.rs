@@ -552,14 +552,14 @@ fn allocate_slot_marks_color_slots() {
     let (atlas_w, atlas_h) = (256u32, 256u32);
     let (mut nx, mut ny, mut rh) = (0u32, 0u32, 0u32);
     let color = GlyphAtlas::allocate_slot(
-        false, 14, 28, atlas_w, atlas_h, &mut nx, &mut ny, &mut rh, true,
+        false, 14, 28, atlas_w, atlas_h, &mut nx, &mut ny, &mut rh, true, 0,
     )
     .expect("color slot must allocate");
     assert!(color.is_color, "emoji slot must be flagged is_color");
 
     let (mut nx, mut ny, mut rh) = (0u32, 0u32, 0u32);
     let mask = GlyphAtlas::allocate_slot(
-        false, 14, 28, atlas_w, atlas_h, &mut nx, &mut ny, &mut rh, false,
+        false, 14, 28, atlas_w, atlas_h, &mut nx, &mut ny, &mut rh, false, 0,
     )
     .expect("mask slot must allocate");
     assert!(!mask.is_color, "mask slot must not be flagged is_color");
