@@ -117,6 +117,11 @@ pub(crate) struct GridRowInstances {
     pub bg_instances: Vec<BgInstance>,
     /// Glyph instances for this row (text + decoration).
     pub glyph_instances: Vec<GlyphInstance>,
+    /// v1.20.15 B1: true when any cell in this row resolved a
+    /// `CellColor::Palette(_)` fg/bg at bake time. An OSC 4 palette revision
+    /// flags exactly these rows for rebuild — theme-owned colors (default
+    /// fg/bg, cursor, selection) don't reference the palette and stay cached.
+    pub uses_palette: bool,
 }
 
 /// Per-pane ranges into the flat dual-stream buffers. Records where each
@@ -380,6 +385,18 @@ pub(crate) fn build_row_instances(
         // swaps resolved colors afterwards, xterm-style).
         let fg_origin =
             crate::paint::underline::bold_to_bright_origin(cell.fg, cell.flags, bold_is_bright);
+        // v1.20.15 B1: record palette-referencing rows so an OSC 4 palette
+        // revision can flag them for a targeted rebuild. bold→bright maps
+        // Palette(0-7) → Palette(8-15), still palette — the post-transform
+        // origin is what gets resolved against the palette. SGR 58;5 sets
+        // `underline_color` to a palette index and the decoration color
+        // resolves against the palette as well, so it counts here too.
+        if matches!(fg_origin, CellColor::Palette(_))
+            || matches!(cell.bg, CellColor::Palette(_))
+            || matches!(cell.underline_color, Some(CellColor::Palette(_)))
+        {
+            result.uses_palette = true;
+        }
         let mut fg = resolve_cell_color(fg_origin, default_fg, palette);
         let mut bg = resolve_cell_color(cell.bg, default_bg, palette);
 

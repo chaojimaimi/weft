@@ -24,12 +24,24 @@ impl Terminal {
         &mut self.grid
     }
 
-    /// The 256-color palette. Seeded from the theme, mutable by OSC 4/104.
-    /// The renderer resolves `CellColor::Palette(i)` against this each frame,
-    /// so theme switches and OSC edits recolor the screen on the next draw.
+    /// The 256-color palette. Seeded from the theme, mutable by OSC 4 (OSC
+    /// 104 unsupported — never implemented; see backlog). The renderer
+    /// resolves `CellColor::Palette(i)` against this each frame, so theme
+    /// switches and OSC edits recolor the screen on the next draw.
     #[inline]
     pub fn palette(&self) -> &[Color; 256] {
         &self.palette
+    }
+
+    /// v1.20.15 B1: monotonic counter bumped on every successful OSC 4
+    /// palette-slot write. The renderer diffs this against its cached
+    /// snapshot to invalidate palette-resolving row caches. `set_palette`
+    /// (theme injection) does not bump it — theme switches invalidate
+    /// through their own hooks (`set_theme` → force_full_grid +
+    /// background generation bump).
+    #[inline]
+    pub fn palette_revision(&self) -> u64 {
+        self.palette_revision
     }
 
     /// Reseed the whole palette (used on theme switch). Because cells store

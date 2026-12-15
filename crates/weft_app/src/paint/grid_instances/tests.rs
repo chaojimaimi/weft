@@ -791,3 +791,69 @@ fn pixel_equivalence_dual_stream_matches_single_stream() {
         "bar cursor at col 1 must emit a Decoration glyph"
     );
 }
+
+// ── v1.20.15 B1: per-row uses_palette flag ─────────────────────
+
+// A row whose cells reference the palette (fg or bg, any slot) must flag
+// itself so an OSC 4 revision can target it for rebuild; theme-owned rows
+// (default fg/bg) and truecolor rows don't reference the palette and must
+// NOT flag.
+#[test]
+fn row_instances_flag_palette_usage() {
+    // Palette fg (the `\x1b[31m` case): flagged.
+    let mut pal_fg = Cell::with_char('a');
+    pal_fg.fg = CellColor::Palette(1);
+    let grid = make_grid(&[pal_fg]);
+    assert!(
+        build_plain(&grid).uses_palette,
+        "palette fg must flag the row"
+    );
+
+    // Palette bg (the SGR 41 case): flagged — the bg side is baked too.
+    let mut pal_bg = Cell::with_char('b');
+    pal_bg.bg = CellColor::Palette(1);
+    let grid = make_grid(&[pal_bg]);
+    assert!(
+        build_plain(&grid).uses_palette,
+        "palette bg must flag the row"
+    );
+
+    // Truecolor only: resolved at bake time and independent of the palette.
+    let mut rgb_cell = Cell::with_char('c');
+    rgb_cell.fg = CellColor::Rgb(Color::rgb(255, 0, 0));
+    let grid = make_grid(&[rgb_cell]);
+    assert!(
+        !build_plain(&grid).uses_palette,
+        "truecolor fg must not flag the row"
+    );
+
+    // Pure default colors (theme-owned): not flagged.
+    let grid = make_grid(&[Cell::with_char('d')]);
+    assert!(
+        !build_plain(&grid).uses_palette,
+        "default-color row must not flag"
+    );
+
+    // SGR 58;5 (palette underline color, `\x1b[58;5;3m`): the decoration
+    // color resolves against the palette too (`underline.rs` →
+    // `resolve_cell_color`), so the row must flag or its underline keeps
+    // the stale color after an OSC 4 edit.
+    let mut ul_pal = Cell::with_char('e');
+    ul_pal.flags = CellFlags::UNDERLINE;
+    ul_pal.underline_color = Some(CellColor::Palette(3));
+    let grid = make_grid(&[ul_pal]);
+    assert!(
+        build_plain(&grid).uses_palette,
+        "palette underline color must flag the row"
+    );
+
+    // Plain SGR 4 underline without a 58 color: the decoration falls back
+    // to theme-owned colors — not flagged.
+    let mut ul_plain = Cell::with_char('f');
+    ul_plain.flags = CellFlags::UNDERLINE;
+    let grid = make_grid(&[ul_plain]);
+    assert!(
+        !build_plain(&grid).uses_palette,
+        "uncolored underline must not flag the row"
+    );
+}

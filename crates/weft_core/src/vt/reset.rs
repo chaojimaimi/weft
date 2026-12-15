@@ -57,6 +57,10 @@ impl Terminal {
         let Self {
             // ── kept: session-owned state ──
             palette,
+            // v1.20.15 B1: travels with `palette` — it is that palette's
+            // edit history, and the fresh grid's all-dirty rows make the
+            // app-side snapshot resync moot either way.
+            palette_revision,
             background_color,
             block_tracker: mut tracker,
             editor,
@@ -116,6 +120,7 @@ impl Terminal {
         let cursor_position = self.grid.scrollback.position() + self.grid.cursor.row as u64;
         tracker.on_terminal_reset(cursor_position);
         self.palette = palette;
+        self.palette_revision = palette_revision;
         self.background_color = background_color;
         self.block_tracker = tracker;
         self.editor = editor;

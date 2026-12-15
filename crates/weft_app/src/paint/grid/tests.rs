@@ -231,6 +231,7 @@ fn active_pane_cache_invalidates_on_layout_origin_move() {
         renderer.build_grid_instances(
             grid,
             terminal.palette(),
+            terminal.palette_revision(),
             &grid.cursor,
             &weft_core::selection::SelectionHandler::new(),
             GridViewPolicy {
@@ -533,6 +534,7 @@ fn active_pane_cache_invalidates_on_chrome_left_move() {
         renderer.build_grid_instances(
             grid,
             terminal.palette(),
+            terminal.palette_revision(),
             &grid.cursor,
             &weft_core::selection::SelectionHandler::new(),
             GridViewPolicy {
@@ -568,4 +570,224 @@ fn active_pane_cache_invalidates_on_chrome_left_move() {
     terminal.grid_mut().clear_all_dirty();
     let rebuilt = build(&renderer, &terminal);
     assert_eq!(rebuilt, 0, "post-move steady state is incremental");
+}
+
+// ── v1.20.15 B1: OSC 4 → row-instance cache invalidation ────────────
+
+/// The active-path probe inversion (audit ②): an OSC 4 palette redefinition
+/// must rebuild the rows whose baked instances reference palette colors —
+/// previously the cached row kept the OLD resolved color until some other
+/// change touched it. Exactly the flagged rows rebuild; plain rows stay
+/// cached, and a second build is back to zero (stable state).
+#[test]
+fn osc4_rebuilds_rows_that_reference_palette_colors() {
+    let Some(renderer) = headless_renderer_or_skip() else {
+        eprintln!("skipping OSC 4 active test: no Metal device available");
+        return;
+    };
+    let mut terminal = weft_core::vt::Terminal::new(4, 20);
+    let build = |renderer: &crate::renderer::MetalRenderer, terminal: &weft_core::vt::Terminal| {
+        let grid = terminal.grid();
+        let mut bg_out = Vec::new();
+        let mut glyph_out = Vec::new();
+        renderer.build_grid_instances(
+            grid,
+            terminal.palette(),
+            terminal.palette_revision(),
+            &grid.cursor,
+            &weft_core::selection::SelectionHandler::new(),
+            GridViewPolicy {
+                show_cursor: false,
+                cursor_style: terminal.cursor_style,
+                hidden_before_row: None,
+                owned_rows: None,
+                is_alt_screen: false,
+                inset_block_gutter: false,
+            },
+            &mut bg_out,
+            &mut glyph_out,
+        )
+    };
+
+    terminal.process(b"plain one\r\nplain two\r\nplain three\r\n\x1b[31mred");
+    assert!(terminal.palette_revision() == 0, "fixture: no OSC 4 yet");
+    let rebuilt = build(&renderer, &terminal);
+    assert!(rebuilt > 0, "first build for a fresh renderer is full");
+    terminal.grid_mut().clear_all_dirty();
+    let rebuilt = build(&renderer, &terminal);
+    assert_eq!(rebuilt, 0, "steady state before the palette edit");
+
+    // OSC 4 redefines slot 1 (red) → blue. No grid rows are dirty; only the
+    // palette-referencing row (row 3) may rebuild.
+    terminal.process(b"\x1b]4;1;rgb:00/00/ff\x07");
+    terminal.grid_mut().clear_all_dirty();
+    let rebuilt = build(&renderer, &terminal);
+    assert_eq!(
+        rebuilt, 1,
+        "exactly the palette-referencing row rebuilds on OSC 4"
+    );
+
+    // Stable state: the revision is consumed, no rebuild without new edits.
+    terminal.grid_mut().clear_all_dirty();
+    let rebuilt = build(&renderer, &terminal);
+    assert_eq!(rebuilt, 0, "second build after OSC 4 is idle again");
+}
+
+/// Behavior guard (expected green before AND after the fix): a palette
+/// revision must not startle a screen with no palette-colored rows — the
+/// idle fast path (rebuilt == 0, instances_unchanged) survives an OSC 4
+/// on a plain-text screen.
+#[test]
+fn osc4_noop_when_no_palette_colored_rows() {
+    let Some(renderer) = headless_renderer_or_skip() else {
+        eprintln!("skipping OSC 4 noop guard: no Metal device available");
+        return;
+    };
+    let mut terminal = weft_core::vt::Terminal::new(3, 20);
+    let build = |renderer: &crate::renderer::MetalRenderer, terminal: &weft_core::vt::Terminal| {
+        let grid = terminal.grid();
+        let mut bg_out = Vec::new();
+        let mut glyph_out = Vec::new();
+        renderer.build_grid_instances(
+            grid,
+            terminal.palette(),
+            terminal.palette_revision(),
+            &grid.cursor,
+            &weft_core::selection::SelectionHandler::new(),
+            GridViewPolicy {
+                show_cursor: false,
+                cursor_style: terminal.cursor_style,
+                hidden_before_row: None,
+                owned_rows: None,
+                is_alt_screen: false,
+                inset_block_gutter: false,
+            },
+            &mut bg_out,
+            &mut glyph_out,
+        )
+    };
+
+    terminal.process(b"just plain text");
+    let rebuilt = build(&renderer, &terminal);
+    assert!(rebuilt > 0, "first build is full");
+    terminal.grid_mut().clear_all_dirty();
+    let rebuilt = build(&renderer, &terminal);
+    assert_eq!(rebuilt, 0);
+    assert!(renderer.instances_unchanged.get(), "idle fast path engaged");
+
+    terminal.process(b"\x1b]4;1;rgb:00/00/ff\x07");
+    terminal.grid_mut().clear_all_dirty();
+    let rebuilt = build(&renderer, &terminal);
+    assert_eq!(
+        rebuilt, 0,
+        "no palette-colored rows → OSC 4 must rebuild nothing"
+    );
+    assert!(
+        renderer.instances_unchanged.get(),
+        "the idle fast path must survive a palette edit"
+    );
+}
+
+/// The background-pane probe inversion, formalized: the per-pane entry's
+/// fingerprint chain must include `palette_revision`, so an OSC 4 edit
+/// forces one full rebuild of the pane's cache and then returns to steady
+/// state.
+#[test]
+fn osc4_rebuilds_background_pane_cache() {
+    let Some(renderer) = headless_renderer_or_skip() else {
+        eprintln!("skipping OSC 4 background test: no Metal device available");
+        return;
+    };
+    let mut terminal = weft_core::vt::Terminal::new(4, 20);
+    let session = 7u64;
+
+    terminal.process(b"\x1b[31mred\x1b[0m plain\r\nline two");
+    let (_, rebuilt) = renderer.build_grid_instances_for_background_pane(&terminal, session);
+    assert!(rebuilt > 0, "first build for a fresh entry is full");
+    terminal.grid_mut().clear_all_dirty();
+    let (_, rebuilt) = renderer.build_grid_instances_for_background_pane(&terminal, session);
+    assert_eq!(rebuilt, 0, "steady state before the palette edit");
+
+    terminal.process(b"\x1b]4;1;rgb:00/00/ff\x07");
+    terminal.grid_mut().clear_all_dirty();
+    let (_, rebuilt) = renderer.build_grid_instances_for_background_pane(&terminal, session);
+    assert!(
+        rebuilt > 0,
+        "OSC 4 must invalidate the background entry via the fingerprint chain"
+    );
+    let (_, rebuilt) = renderer.build_grid_instances_for_background_pane(&terminal, session);
+    assert_eq!(rebuilt, 0, "stable state after the invalidation");
+}
+
+/// The `uses_palette` flag must be baked into the cache entries of BOTH
+/// build entries (active `grid_row_cache` and the per-pane background
+/// entry) with the same rows flagged — both paths resolve palette colors
+/// into the same baked rows.
+#[test]
+fn uses_palette_flag_travels_both_entries() {
+    let Some(renderer) = headless_renderer_or_skip() else {
+        eprintln!("skipping dual-entry flag test: no Metal device available");
+        return;
+    };
+    let mut terminal = weft_core::vt::Terminal::new(4, 20);
+    let session = 11u64;
+
+    terminal.process(b"plain one\r\nplain two\r\nplain three\r\n\x1b[31mred");
+    terminal.grid_mut().clear_all_dirty();
+
+    let build_active = |renderer: &crate::renderer::MetalRenderer,
+                        terminal: &weft_core::vt::Terminal| {
+        let grid = terminal.grid();
+        let mut bg_out = Vec::new();
+        let mut glyph_out = Vec::new();
+        renderer.build_grid_instances(
+            grid,
+            terminal.palette(),
+            terminal.palette_revision(),
+            &grid.cursor,
+            &weft_core::selection::SelectionHandler::new(),
+            GridViewPolicy {
+                show_cursor: false,
+                cursor_style: terminal.cursor_style,
+                hidden_before_row: None,
+                owned_rows: None,
+                is_alt_screen: false,
+                inset_block_gutter: false,
+            },
+            &mut bg_out,
+            &mut glyph_out,
+        )
+    };
+    build_active(&renderer, &terminal);
+    renderer.build_grid_instances_for_background_pane(&terminal, session);
+
+    let active_flagged: Vec<usize> = renderer
+        .grid_row_cache
+        .borrow()
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.uses_palette)
+        .map(|(i, _)| i)
+        .collect();
+    let background_flagged: Vec<usize> = renderer
+        .background_grid_row_caches
+        .borrow()
+        .get(&session)
+        .expect("background entry exists")
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.uses_palette)
+        .map(|(i, _)| i)
+        .collect();
+
+    assert_eq!(
+        active_flagged,
+        vec![3],
+        "active entry flags exactly the SGR-31 row"
+    );
+    assert_eq!(
+        background_flagged, active_flagged,
+        "both entries must flag the same rows"
+    );
 }

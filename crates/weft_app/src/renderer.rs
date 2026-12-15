@@ -279,6 +279,13 @@ pub struct MetalRenderer {
     /// scrollback, the rendered cells come from history (not dirty-tracked),
     /// so a full redraw is needed.
     pub(crate) prev_scroll_offset: Cell<usize>,
+    /// v1.20.15 B1: previous build's `Terminal::palette_revision()`. A
+    /// revision change (OSC 4 palette edit) flags the cached rows whose
+    /// baked instances reference palette colors (`uses_palette`) for a
+    /// targeted rebuild — not a full one, so a color-cycling program
+    /// doesn't cost a full-screen rebuild per frame. Theme injection does
+    /// not pass through here (its own hooks force full rebuilds).
+    pub(crate) prev_palette_revision: Cell<u64>,
     /// T15b (PLAN_v11217 §3.10): previous frame's baked active-grid layout
     /// origin (x, y). A pane move (split drag, pane close re-layout) changes
     /// the baked row coordinates without touching dims, scroll, or dirty

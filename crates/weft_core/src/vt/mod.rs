@@ -110,6 +110,14 @@ pub struct Terminal {
     synchronized_frame_cleared_rows: usize,
     /// 256-color palette (indexed colors for SGR 38;5 / 48;5).
     palette: [Color; 256],
+    /// v1.20.15 B1: bumped on every successful OSC 4 palette-slot write.
+    /// The renderer's row-instance caches fold palette colors into baked
+    /// rows, so the app layer diffs this revision to flag
+    /// palette-referencing rows for rebuild (active path) or force a full
+    /// rebuild (background-pane fingerprint chain). `set_palette` (theme
+    /// injection) deliberately does NOT bump — theme switches clear caches
+    /// through their own hooks.
+    palette_revision: u64,
     /// v1.10.12: Theme background, answered on OSC 11 queries.
     background_color: Color,
     /// Alternate screen buffer, swapped with `grid` for DEC 1049/47.
@@ -221,6 +229,7 @@ impl Terminal {
             synchronized_output_started: None,
             synchronized_frame_cleared_rows: 0,
             palette: Color::standard_palette(),
+            palette_revision: 0,
             background_color: Color::DEFAULT_BG,
             // Alt-screen apps manage their own scrolling and history.
             alt_grid: Grid::with_scrollback(rows, cols, 0),

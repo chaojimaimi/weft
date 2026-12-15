@@ -61,6 +61,12 @@ pub(crate) struct BackgroundGridRowCache {
     /// `force_full_grid`, which the background path must not read (multi-pane
     /// frames set it unconditionally).
     generation: u64,
+    /// v1.20.15 B1: `Terminal::palette_revision()` snapshot at build time.
+    /// An OSC 4 palette edit is folded into the force-full OR chain (the
+    /// background path's existing invalidation pattern) — a revision change
+    /// rebuilds the whole pane entry, keeping this path consistent with
+    /// dims/scroll/origin handling instead of a second flagged-row scheme.
+    palette_revision: u64,
 }
 
 fn primary_screen_row_hidden(
@@ -291,6 +297,7 @@ impl MetalRenderer {
         &self,
         grid: &weft_core::grid::Grid,
         palette: &[Color; 256],
+        palette_revision: u64,
         cursor: &weft_core::grid::Cursor,
         selection: &SelectionHandler,
         policy: GridViewPolicy,
@@ -399,6 +406,21 @@ impl MetalRenderer {
             }
             dirty
         };
+
+        // v1.20.15 B1: an OSC 4 palette edit re-resolves only the rows whose
+        // baked instances reference palette colors. Checked after the
+        // force-full decision — a full rebuild refreshes every row anyway,
+        // so no flagged set is needed there. The snapshot advances on every
+        // build (including force-full) so the next frame compares against
+        // reality.
+        if !force_full && palette_revision != self.prev_palette_revision.get() {
+            let cache = self.grid_row_cache.borrow();
+            let flagged: Vec<usize> = (0..cache.len())
+                .filter(|r| cache[*r].uses_palette && !rows_to_rebuild.contains(r))
+                .collect();
+            rows_to_rebuild.extend(flagged);
+        }
+        self.prev_palette_revision.set(palette_revision);
 
         self.force_full_grid.set(false);
         self.prev_cursor_row.set(Some(cursor.row));
@@ -611,7 +633,11 @@ impl MetalRenderer {
             // invalidate baked colors via the generation counter (the active
             // path's force_full_grid is set unconditionally on multi-pane
             // frames and must not be read here).
-            || entry.generation != self.background_grid_generation.get();
+            || entry.generation != self.background_grid_generation.get()
+            // v1.20.15 B1: an OSC 4 palette edit recolors palette-referencing
+            // rows — the fingerprint chain is this path's invalidation
+            // pattern, so a revision change forces a full rebuild here.
+            || entry.palette_revision != terminal.palette_revision();
 
         let rows_to_rebuild: Vec<usize> = if force_full {
             (0..num_rows).collect()
@@ -626,6 +652,7 @@ impl MetalRenderer {
         entry.hidden_before_row = hidden_before_row;
         entry.alt_active = terminal.is_alt_screen_active();
         entry.generation = self.background_grid_generation.get();
+        entry.palette_revision = terminal.palette_revision();
         if entry.rows.len() != num_rows {
             entry.rows.resize(num_rows, GridRowInstances::default());
         }

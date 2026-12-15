@@ -433,6 +433,7 @@ impl crate::renderer::MetalRenderer {
             let grid_dirty_rows = self.build_grid_instances(
                 grid,
                 terminal.palette(),
+                terminal.palette_revision(),
                 cursor,
                 selection,
                 crate::paint::grid::GridViewPolicy {

@@ -2740,6 +2740,28 @@ fn osc11_set_request_is_not_answered() {
     );
 }
 
+// v1.20.15 B1: every successful OSC 4 palette-slot write bumps the revision
+// the renderer diffs to invalidate its palette-resolving row caches.
+#[test]
+fn osc4_bumps_palette_revision() {
+    let mut t = term();
+    assert_eq!(t.palette_revision(), 0);
+    t.process(b"\x1b]4;1;rgb:ff/00/00\x07");
+    assert_eq!(t.palette_revision(), 1);
+    t.process(b"\x1b]4;1;rgb:00/ff/00\x07");
+    assert_eq!(t.palette_revision(), 2);
+    // `set_palette` (theme injection) must not bump — theme switches
+    // invalidate through their own hooks (`set_theme` → force_full_grid +
+    // background generation bump), not through the PTY-side revision.
+    t.set_palette(Color::standard_palette());
+    assert_eq!(t.palette_revision(), 2);
+    // Malformed payloads (out-of-range slot / unparseable color) write
+    // nothing, so they must not bump either.
+    t.process(b"\x1b]4;300;rgb:ff/00/00\x07");
+    t.process(b"\x1b]4;1;not-a-color\x07");
+    assert_eq!(t.palette_revision(), 2);
+}
+
 #[test]
 fn osc_133_marker() {
     let mut t = term();

@@ -387,6 +387,9 @@ impl MetalRenderer {
             prev_primary_screen_row_start: Cell::new(None),
             grid_cache_dims: Cell::new((0, 0)),
             prev_scroll_offset: Cell::new(0),
+            // v1.20.15 B1: 0 = no OSC 4 palette edit seen yet; the first
+            // build is force-full anyway, so the first snapshot lands there.
+            prev_palette_revision: Cell::new(0),
             // T15b: NaN so the first origin comparison always differs →
             // force (same first-frame strategy as grid_cache_dims (0, 0)).
             prev_grid_origin: Cell::new((f32::NAN, f32::NAN)),

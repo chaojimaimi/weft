@@ -39,6 +39,12 @@ impl Terminal {
                         if idx < 256 {
                             if let Some(color) = parse_x11_color(params[2]) {
                                 self.palette[idx] = color;
+                                // v1.20.15 B1: a PTY-driven palette edit
+                                // invalidates the renderer's palette-resolving
+                                // row caches (the app layer diffs this
+                                // revision); `set_palette` (theme injection)
+                                // does not bump — it has its own chain.
+                                self.palette_revision += 1;
                             }
                         }
                     }
