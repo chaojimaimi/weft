@@ -6,7 +6,7 @@
 
 use super::{
     ceil_to_capacity_step, offscreen_blit_size, present_wait_should_warn,
-    render_viewport_for_target,
+    render_viewport_for_target, scroll_blit_chunks,
 };
 use crate::renderer::MetalRenderer;
 use weft_core::config::Theme;
@@ -191,4 +191,90 @@ fn present_wait_threshold_warns_from_half_frame_budget() {
     // A pathological stall (multi-frame wait) must be loud too.
     assert!(present_wait_should_warn(500));
     assert!(present_wait_should_warn(u128::MAX));
+}
+
+// ── v1.20.15 B2: disjoint scroll-blit chunking ──────────────────────
+// A same-texture copyFromTexture with overlapping src/dst is undefined
+// per the Metal spec; `scroll_blit_chunks` splits it into per-chunk
+// copies that never overlap.
+
+#[test]
+fn scroll_blit_chunks_truth_table() {
+    // Δ=16, vp=100 → 6 chunks, last one 4px (100-16=84 surviving rows).
+    // src = dst + Δ throughout, dst ascending.
+    assert_eq!(
+        scroll_blit_chunks(16, 100),
+        vec![
+            (16, 0, 16),
+            (32, 16, 16),
+            (48, 32, 16),
+            (64, 48, 16),
+            (80, 64, 16),
+            (96, 80, 4),
+        ]
+    );
+    // Δ covers more than half the viewport → exactly one disjoint chunk.
+    assert_eq!(scroll_blit_chunks(60, 100), vec![(60, 0, 40)]);
+    // Δ == 0: nothing to move.
+    assert!(scroll_blit_chunks(0, 100).is_empty());
+    // Δ >= vp: nothing survives the scroll — no blit (old code's
+    // `delta_px < vp_h` gate, now folded into the chunk function).
+    assert!(scroll_blit_chunks(100, 100).is_empty());
+    assert!(scroll_blit_chunks(120, 100).is_empty());
+}
+
+#[test]
+fn scroll_blit_chunks_never_overlap() {
+    // xorshift64* with a fixed seed: the property sweep stays reproducible
+    // (no external rng dependency).
+    let mut state: u64 = 0x243F_6A88_85A3_08D3;
+    let mut next = move || {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        state.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    };
+    for _ in 0..500 {
+        let viewport_h = 1 + next() % 2048;
+        let delta_px = next() % (viewport_h + 1); // 0..=viewport_h
+        let chunks = scroll_blit_chunks(delta_px, viewport_h);
+        if delta_px == 0 || delta_px >= viewport_h {
+            assert!(
+                chunks.is_empty(),
+                "delta {delta_px} of vp {viewport_h} must not blit"
+            );
+            continue;
+        }
+        let mut covered = 0u64;
+        let mut prev: Option<(u64, u64)> = None; // (dst_y, height)
+        for &(src_y, dst_y, height) in &chunks {
+            assert!(height > 0 && height <= delta_px, "chunk height {height}");
+            assert_eq!(
+                src_y,
+                dst_y + delta_px,
+                "src must sit exactly delta below dst"
+            );
+            // Same-texture disjointness: the copy's src region starts at
+            // or after its dst region ends.
+            assert!(
+                src_y >= dst_y + height,
+                "chunk ({src_y}, {dst_y}, {height}) overlaps itself"
+            );
+            assert!(src_y + height <= viewport_h, "src escapes the viewport");
+            match prev {
+                None => assert_eq!(dst_y, 0, "dst coverage must start at 0"),
+                Some((prev_dst, prev_h)) => {
+                    assert!(dst_y > prev_dst, "dst must ascend");
+                    assert_eq!(dst_y, prev_dst + prev_h, "dst coverage must be contiguous");
+                }
+            }
+            prev = Some((dst_y, height));
+            covered += height;
+        }
+        assert_eq!(
+            covered,
+            viewport_h - delta_px,
+            "dst union must tile exactly [0, vp-Δ)"
+        );
+    }
 }

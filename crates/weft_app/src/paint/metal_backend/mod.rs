@@ -87,6 +87,40 @@ fn offscreen_blit_size(viewport: (f32, f32), drawable: (f32, f32)) -> (u64, u64)
     )
 }
 
+/// v1.20.15 B2: split a scroll blit into per-chunk copies whose source and
+/// destination never overlap. One same-texture `copyFromTexture` whose
+/// regions overlap is undefined per the Metal spec — and they overlap
+/// whenever delta < half the viewport, i.e. on every small scroll.
+/// Per-chunk disjointness comes from `height <= delta`: each chunk's src
+/// start `dst + delta` sits at or after its own dst end. The cross-chunk
+/// overlap is deliberate — chunk k's src region is chunk k+1's dst region —
+/// and is safe because blit commands inside one encoder execute in
+/// encoding order: emitting in ascending dst order copies each row up
+/// before the chunk below it overwrites that band.
+///
+/// Defined on the upward-scroll domain only (src = dst + delta, content
+/// moved up): the caller gate never blits a negative pending_scroll — a
+/// downward scroll would make the copy both overlapping and wrong-way, so
+/// no blit is issued at all; that frame's content is owned by the grid
+/// cache's existing row migration + empty-row rebuild instead. Returns
+/// (src_y, dst_y, height) triples in ascending dst order; empty when delta
+/// covers (or exceeds) the whole viewport — nothing survives, so nothing
+/// is blitted.
+fn scroll_blit_chunks(delta_px: u64, viewport_h: u64) -> Vec<(u64, u64, u64)> {
+    if delta_px == 0 || delta_px >= viewport_h {
+        return Vec::new();
+    }
+    let surviving = viewport_h - delta_px;
+    let chunk_count = surviving.div_ceil(delta_px);
+    (0..chunk_count)
+        .map(|k| {
+            let dst_y = k * delta_px;
+            let height = surviving.saturating_sub(dst_y).min(delta_px);
+            (dst_y + delta_px, dst_y, height)
+        })
+        .collect()
+}
+
 /// v1.18.2 WP4 (PLAN_v1182 §4-A3): warn threshold for the serialized gesture
 /// present's `wait_until_completed` block. 8ms = half the 16.7ms frame
 /// budget — PLAN_v1182 §3's G2 judgment row (wait p95 < 8ms → keep the
@@ -426,10 +460,18 @@ impl MetalRenderer {
         // region within the offscreen texture (src_y=Δ → dst_y=0) before
         // rendering. The render pass then uses load_action=Load to preserve
         // the blitted content, only drawing the newly exposed rows.
+        //
+        // v1.20.15 B2: only an upward scroll (pending_scroll > 0) blits.
+        // A negative delta (scroll down) no longer blits at all: the old
+        // unsigned_abs copy ran through an overlapping region AND moved
+        // content the wrong way — both are removed by this gate. That
+        // frame's content correctness is owned by the pre-existing
+        // mechanisms (the grid cache's row migration plus the empty-row
+        // rebuild pass in `build_grid_instances`), not by a blit.
         let pending_scroll = self.pending_scroll_delta.get();
         let can_blit_scroll = has_offscreen
             && !self.force_full_cached.get()
-            && pending_scroll != 0
+            && pending_scroll > 0
             && self.offscreen_texture.borrow().is_some();
 
         if can_blit_scroll {
@@ -438,22 +480,33 @@ impl MetalRenderer {
             let ch = self.cell_height() as f32;
             let vp_h = self.viewport.1;
             // pending_scroll > 0 means content moved up (new lines at bottom).
-            // Blit the bottom (vp_h - Δ*ch) region from y=Δ*ch to y=0.
-            let delta_px = (pending_scroll.unsigned_abs() as f32 * ch).min(vp_h);
-            if delta_px < vp_h {
+            // Blit the surviving bottom region from y=Δ*ch up to y=0.
+            //
+            // v1.20.15 B2: emit per-chunk copies with disjoint src/dst —
+            // a single same-texture copyFromTexture with overlapping
+            // regions is undefined per the Metal spec.
+            let delta_px = (pending_scroll.unsigned_abs() as f32 * ch) as u64;
+            let chunks = scroll_blit_chunks(delta_px, vp_h as u64);
+            if !chunks.is_empty() {
                 let blit = command_buffer.new_blit_command_encoder();
-                let src_origin = metal::MTLOrigin {
-                    x: 0,
-                    y: delta_px as u64,
-                    z: 0,
-                };
-                let dst_origin = metal::MTLOrigin { x: 0, y: 0, z: 0 };
-                let size = metal::MTLSize {
-                    width: self.viewport.0 as u64,
-                    height: (vp_h - delta_px) as u64,
-                    depth: 1,
-                };
-                blit.copy_from_texture(tex, 0, 0, src_origin, size, tex, 0, 0, dst_origin);
+                for (src_y, dst_y, height) in chunks {
+                    let src_origin = metal::MTLOrigin {
+                        x: 0,
+                        y: src_y,
+                        z: 0,
+                    };
+                    let dst_origin = metal::MTLOrigin {
+                        x: 0,
+                        y: dst_y,
+                        z: 0,
+                    };
+                    let size = metal::MTLSize {
+                        width: self.viewport.0 as u64,
+                        height,
+                        depth: 1,
+                    };
+                    blit.copy_from_texture(tex, 0, 0, src_origin, size, tex, 0, 0, dst_origin);
+                }
                 blit.end_encoding();
             }
         }
