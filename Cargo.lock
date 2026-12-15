@@ -3300,7 +3300,7 @@ dependencies = [
 
 [[package]]
 name = "weft_app"
-version = "1.20.15"
+version = "1.20.16"
 dependencies = [
  "block",
  "block2",
@@ -3341,7 +3341,7 @@ dependencies = [
 
 [[package]]
 name = "weft_core"
-version = "1.20.15"
+version = "1.20.16"
 dependencies = [
  "base64",
  "bitflags 2.13.1",
