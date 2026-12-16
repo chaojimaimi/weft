@@ -28,6 +28,8 @@ pub(crate) mod grid;
 mod grid_bench;
 pub(crate) mod grid_cache;
 pub(crate) mod grid_instances;
+// v1.20.19 (round-4 UI): grid-view scrollbar thumb + inactive-pane dim.
+pub(crate) mod grid_scrollbar;
 pub(crate) mod key_hints;
 pub(crate) mod live_cache;
 pub(crate) mod metal_backend;

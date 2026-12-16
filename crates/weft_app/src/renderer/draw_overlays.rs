@@ -48,6 +48,22 @@ impl crate::renderer::MetalRenderer {
             palette,
             settings,
         } = *fx;
+        // v1.20.19 (round-4 UI): dim inactive panes (25% black) so focus
+        // ownership reads at a glance in split layouts. Placed at the HEAD of
+        // the overlay stack (review P2-1): palette/settings/context menu/find/
+        // note push later and composite later-on-top, so the dim here darkens
+        // pane content only — modals, status hints and the pane overlays
+        // (dividers/focus ring) all stay crisp. Single-pane tabs are a no-op
+        // (the only pane is the active one).
+        let dim_rects = crate::paint::grid_scrollbar::dim_pane_rects(pane_layouts, active_pane_id);
+        if !dim_rects.is_empty() {
+            let (su, sv, suw, svh) = self.space_uv();
+            crate::paint::grid_scrollbar::push_pane_dim(
+                vertices,
+                &dim_rects,
+                [su, sv + svh, su + suw, sv],
+            );
+        }
         // F2 P0-2: subtle status hint for passthrough/running states.
         if prompt.is_none() {
             vertices.extend_from_slice(&self.build_status_hint_vertices(terminal));
@@ -197,6 +213,56 @@ impl crate::renderer::MetalRenderer {
             color_to_normalized(self.theme.accent),
             self.increase_contrast,
         );
+
+        // v1.20.19 (round-4 UI): grid-view overlay scrollbar (V-A: 4pt rounded
+        // semi-transparent thumb, no track — Block view has its own scrollbar,
+        // so this is skipped while show_blocks). Skipped on alt screen
+        // (scrollback viewport is meaningless in TUI fullscreen) and with no
+        // scrollback. Active pane only: dimmed inactive panes should not
+        // compete for attention, and the overlay stack only holds the active
+        // grid. Drawn at the very end of the overlay stack = topmost layer.
+        if !show_blocks && !terminal.is_alt_screen_active() {
+            let scrollback = grid.scrollback_len();
+            if scrollback > 0 {
+                // FrameDrawCore already carries active_pane_rect (same
+                // SplitTree value as pane_layouts) — read it directly, no
+                // runtime lookup (review P3). Rect = [f32;4]: [x0, y0, x1, y1],
+                // y-down.
+                let rect = frame.active_pane_rect;
+                let s = self.scale as f32;
+                // track = active pane's right edge, 4pt wide, 3pt inset, full
+                // pane height (vertical: no pad — scratch
+                // ctx.top()..ctx.bottom() semantics; horizontal: scratch
+                // constants bar_w 4pt / inset 3pt).
+                let track: crate::layout::Rect =
+                    [rect[2] - 7.0 * s, rect[1], rect[2] - 3.0 * s, rect[3]];
+                // 最小 thumb 高 24pt，短 scrollback 下也可抓视；None → 不画。
+                if let Some(thumb) = crate::paint::grid_scrollbar::grid_scrollbar_thumb(
+                    track,
+                    scrollback + grid.num_rows,
+                    grid.num_rows,
+                    scrollback,
+                    grid.scroll_offset(),
+                    24.0 * s,
+                ) {
+                    // 主题派生色：thumb = theme.foreground RGB + 0.35 alpha
+                    // (暗主题 fg 近白 → V-A 选型截图观感；浅色主题自动变深)。
+                    let fg = color_to_normalized(self.theme.foreground);
+                    let thumb_color = [fg[0], fg[1], fg[2], 0.35];
+                    let (su, sv, suw, svh) = self.space_uv();
+                    let bg_uv = [su, sv + svh, su + suw, sv];
+                    // 全圆角(pill) 2pt — scratch V-A 档逐值。
+                    crate::paint::grid_scrollbar::push_grid_scrollbar(
+                        vertices,
+                        track,
+                        thumb,
+                        thumb_color,
+                        bg_uv,
+                        2.0 * s,
+                    );
+                }
+            }
+        }
     }
 
     /// v1.12.27b (P1-01): verbatim move of draw()'s present segment
