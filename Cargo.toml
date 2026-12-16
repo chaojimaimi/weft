@@ -94,7 +94,7 @@ regex = "1"
 # v1.7.3: Markdown parsing for local Runbook (fenced shell command extraction).
 # pulldown-cmark is a spec-compliant CommonMark parser — mature, no unsafe,
 # and used by rustdoc itself.
-pulldown-cmark = { version = "0.12", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false }
 # Window icon (PNG decode for winit runtime icon)
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Persistence
