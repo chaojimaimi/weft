@@ -1,0 +1,12 @@
+[advisories]
+ignore = [
+    # RUSTSEC-2024-0436 (paste, unmaintained): transitive of the `metal`
+    # crate; metal 0.33.0 (latest as of 2026-12) still requires paste ^1.
+    # Upstream-owned proc-macro; unmaintained != vulnerable. Re-evaluate on
+    # any metal major bump.
+    "RUSTSEC-2024-0436",
+    # RUSTSEC-2026-0192 (ttf-parser, unmaintained): ab_glyph <- sctk-adwaita
+    # <- winit Linux-Wayland-decoration chain only; zero exposure in the
+    # macOS build graph Weft ships. Re-evaluate on winit upgrades.
+    "RUSTSEC-2026-0192",
+]

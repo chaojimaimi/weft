@@ -307,9 +307,9 @@ impl ThemeImport {
     }
 
     fn from_yaml(name: &str, text: &str) -> Option<Self> {
-        let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(text).ok()?;
+        let value: serde_norway::Value = serde_norway::from_str(text).ok()?;
         let map = value.as_mapping()?;
-        let key = |name: &str| serde_yaml_ng::Value::String(name.to_string());
+        let key = |name: &str| serde_norway::Value::String(name.to_string());
         let scalar = |name: &str| {
             map.get(key(name))
                 .and_then(|v| v.as_str())
@@ -549,7 +549,7 @@ pub(crate) fn resolve_theme_file(
     let import = ThemeImport::from_text(name, text, ext);
     let file_cfg: Option<ThemeConfig> = match ext {
         "toml" => toml::from_str(text).ok(),
-        "yaml" | "yml" => serde_yaml_ng::from_str(text).ok(),
+        "yaml" | "yml" => serde_norway::from_str(text).ok(),
         _ => None,
     };
     match import {
