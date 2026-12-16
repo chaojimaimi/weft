@@ -50,7 +50,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4
 
       - name: Validate release version contract
         id: release
@@ -73,7 +73,7 @@ jobs:
           echo "tag=v${workspace}" >> "$GITHUB_OUTPUT"
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # pinned 2026-12-16
         with:
           # Pinned to match rust-toolchain.toml (release.yml alignment).
           toolchain: "1.98.1"
@@ -81,13 +81,15 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
 
       # Tag 产物是全体用户自动更新到的字节 — 门禁等级不得低于被替换的旧
       # tag 管线 (release.yml:89-94 对齐; plan WP5).
@@ -244,7 +246,7 @@ jobs:
           cat release_notes_body.md
 
       - name: Create GitHub Release (draft — publish manually, D2)
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6
         with:
           files: |
             target/release/osx/Weft-*.dmg
