@@ -122,6 +122,7 @@ impl MetalRenderer {
                 theme_bg,
                 bg_uv,
             ),
+            self.glass_backdrop(crate::glass_overlay::GlassSurface::Palette),
         );
 
         // v1.13.17 S3: focus ring around the query input row — the palette
@@ -365,6 +366,7 @@ impl MetalRenderer {
                 theme_bg,
                 bg_uv,
             ),
+            self.glass_backdrop(crate::glass_overlay::GlassSurface::Palette),
         );
 
         // Title row.

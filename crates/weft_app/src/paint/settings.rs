@@ -126,41 +126,59 @@ impl MetalRenderer {
         // rounded shell background + the rounded border stroke (outer
         // border-colored rounded rect over-painted by the inset bg rect).
         // Geometry only — hit tests keep the original box rect.
+        //
+        // v1.20.20 glass cut（方案 §4 settings 行）：Glass 模式跳 2×阴影 +
+        // border 覆盖块 + bg 填充（同 shell 切口：保留覆盖块会变成整片
+        // 半透明灰罩盖住玻璃），改用 push_rounded_rect_ring 画 1px 真描边
+        // （几何同构于 shell 的 Glass 分支）。Metal 路径逐字节不变。
         {
-            use crate::paint::primitives::push_rounded_rect;
+            use crate::paint::primitives::{push_rounded_rect, push_rounded_rect_ring};
             let tokens = crate::ui_tokens::SurfaceTokens::modal()
                 .scaled(self.scale as f32)
                 .for_environment(self.theme.is_dark(), self.increase_contrast);
             let radius = tokens.radius;
             let border = [border_c[0], border_c[1], border_c[2], tokens.border_alpha];
-            for layer in [tokens.ambient, tokens.key] {
+            if self.glass_backdrop(crate::glass_overlay::GlassSurface::Settings)
+                == crate::glass_overlay::SurfaceBackdrop::Glass
+            {
+                push_rounded_rect_ring(
+                    &mut verts,
+                    [box_x0, box_y0, box_x1, box_y1],
+                    radius,
+                    1.0,
+                    border,
+                    bg_uv,
+                );
+            } else {
+                for layer in [tokens.ambient, tokens.key] {
+                    push_rounded_rect(
+                        &mut verts,
+                        [
+                            box_x0 - layer.expand,
+                            box_y0 - layer.expand + layer.offset_y,
+                            box_x1 + layer.expand,
+                            box_y1 + layer.expand + layer.offset_y,
+                        ],
+                        radius + layer.expand,
+                        [0.0, 0.0, 0.0, layer.alpha],
+                        bg_uv,
+                    );
+                }
                 push_rounded_rect(
                     &mut verts,
-                    [
-                        box_x0 - layer.expand,
-                        box_y0 - layer.expand + layer.offset_y,
-                        box_x1 + layer.expand,
-                        box_y1 + layer.expand + layer.offset_y,
-                    ],
-                    radius + layer.expand,
-                    [0.0, 0.0, 0.0, layer.alpha],
+                    [box_x0, box_y0, box_x1, box_y1],
+                    radius,
+                    border,
+                    bg_uv,
+                );
+                push_rounded_rect(
+                    &mut verts,
+                    [box_x0 + 1.0, box_y0 + 1.0, box_x1 - 1.0, box_y1 - 1.0],
+                    (radius - 1.0).max(0.0),
+                    popup_bg,
                     bg_uv,
                 );
             }
-            push_rounded_rect(
-                &mut verts,
-                [box_x0, box_y0, box_x1, box_y1],
-                radius,
-                border,
-                bg_uv,
-            );
-            push_rounded_rect(
-                &mut verts,
-                [box_x0 + 1.0, box_y0 + 1.0, box_x1 - 1.0, box_y1 - 1.0],
-                (radius - 1.0).max(0.0),
-                popup_bg,
-                bg_uv,
-            );
         }
 
         // Title row.

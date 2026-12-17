@@ -42,7 +42,11 @@ fn build_shell_emits_dual_layer_shadows_rounded_shell_and_handles() {
         [0.2, 0.2, 0.2, 1.0],
         [0.0, 0.0, 1.0, 1.0],
     );
-    build_command_surface_shell(&mut verts, shell);
+    build_command_surface_shell(
+        &mut verts,
+        shell,
+        crate::glass_overlay::SurfaceBackdrop::Metal,
+    );
     assert_eq!(verts.len(), 5184);
 
     // First vertex: the ambient shadow's center-column quad top-left —
@@ -73,6 +77,7 @@ fn build_shell_renders_identical_body_without_handles() {
             [0.2, 0.2, 0.2, 1.0],
             [0.0, 0.0, 1.0, 1.0],
         ),
+        crate::glass_overlay::SurfaceBackdrop::Metal,
     );
     build_command_surface_shell(
         &mut verts_without,
@@ -85,6 +90,7 @@ fn build_shell_renders_identical_body_without_handles() {
             [0.2, 0.2, 0.2, 1.0],
             [0.0, 0.0, 1.0, 1.0],
         ),
+        crate::glass_overlay::SurfaceBackdrop::Metal,
     );
     // The only difference is the resize-handle block (4 triangles +
     // 2 connecting quads = 288 floats).
@@ -481,4 +487,139 @@ fn save_focus_returns_none_when_current_equals_opening() {
 fn save_focus_returns_none_when_no_current_focus() {
     let result = save_focus_for_modal(None, None, FocusId::Settings);
     assert_eq!(result, None);
+}
+
+// ── v1.20.20 浮层玻璃容器：shell backdrop 切口（方案 §6 测试 2/3）──────
+
+/// Deterministic FNV-1a over the raw f32 bits — the byte-identity golden
+/// for the Metal path (恒等协议).
+fn fnv1a64_f32s(verts: &[f32]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for value in verts {
+        for byte in value.to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    }
+    hash
+}
+
+fn identity_fixture(with_handles: bool) -> CommandSurfaceShell {
+    CommandSurfaceShell::canonical(
+        [10.0, 10.0, 110.0, 60.0],
+        crate::ui_tokens::SurfaceTokens::modal()
+            .scaled(1.0)
+            .for_environment(true, false),
+        with_handles,
+        [0.2, 0.2, 0.2, 1.0],
+        [0.0, 0.0, 1.0, 1.0],
+    )
+}
+
+#[test]
+fn build_shell_metal_mode_is_byte_identical_to_pre_glass_behavior() {
+    // 测试 3（恒等协议）：Metal 模式输出与玻璃切口引入前的行为逐字节一致。
+    // 金值为引入切口当帧捕获的 HEAD 输出 FNV-1a（Metal 分支代码原样保留，
+    // 此测试把「未来回归不得改 Metal 字节」钉死）。变异验证：改 Metal 分支
+    // 任一常量（阴影 expand/alpha、border inset、bg lighten）即红。
+    let mut verts = Vec::new();
+    build_command_surface_shell(
+        &mut verts,
+        identity_fixture(true),
+        crate::glass_overlay::SurfaceBackdrop::Metal,
+    );
+    assert_eq!(
+        fnv1a64_f32s(&verts),
+        0xd580_b6b6_3e28_10a1,
+        "Metal-mode shell bytes drifted from the pre-glass golden"
+    );
+    let mut no_handles = Vec::new();
+    build_command_surface_shell(
+        &mut no_handles,
+        identity_fixture(false),
+        crate::glass_overlay::SurfaceBackdrop::Metal,
+    );
+    assert_eq!(
+        verts.len() - no_handles.len(),
+        288,
+        "handles block preserved"
+    );
+}
+
+#[test]
+fn build_shell_glass_mode_is_exactly_ring_plus_handles() {
+    // 测试 2（ring 几何断言）：Glass 模式输出必须**恰好等于**
+    // 1px ring 真描边 + resize handles 的拼接（字节级全等）。该断言同时杀：
+    // - M1（Glass 分支仍 push bg：多出 bg 填充 quad → 不等）；
+    // - M4（border 走覆盖式填充而非 ring：输出含全 rect 填充 → 不等）；
+    // - 双阴影残留（多出阴影 quad → 不等）。
+    let mut glass = Vec::new();
+    build_command_surface_shell(
+        &mut glass,
+        identity_fixture(true),
+        crate::glass_overlay::SurfaceBackdrop::Glass,
+    );
+
+    let mut ring = Vec::new();
+    crate::paint::primitives::push_rounded_rect_ring(
+        &mut ring,
+        [10.0, 10.0, 110.0, 60.0],
+        10.0,
+        1.0,
+        [0.5, 0.5, 0.5, 0.20],
+        [0.0, 0.0, 1.0, 1.0],
+    );
+    let mut handles = Vec::new();
+    build_command_surface_resize_handles(
+        &mut handles,
+        [10.0, 10.0, 110.0, 60.0],
+        [0.0, 0.0, 1.0, 1.0],
+    );
+
+    let mut expected = ring;
+    expected.extend_from_slice(&handles);
+    assert_eq!(
+        glass, expected,
+        "Glass shell must be exactly ring + handles"
+    );
+}
+
+#[test]
+fn build_shell_glass_mode_emits_no_shadow_or_fill_quads() {
+    // 测试 2 的独立口径（不依赖拼接假设的冗余防线）：流内不存在阴影
+    // alpha（ambient 0.06 / key 0.14）与 bg 填充色，且每个基元的覆盖
+    // 面积远小于 popup rect 面积（ring 的 1px 带角弧三角都薄）。
+    let mut glass = Vec::new();
+    build_command_surface_shell(
+        &mut glass,
+        identity_fixture(true),
+        crate::glass_overlay::SurfaceBackdrop::Glass,
+    );
+    let rect_area = 100.0_f32 * 50.0;
+    for vertex in glass.as_chunks::<12>().0 {
+        let bg_alpha = vertex[11];
+        assert!(
+            (bg_alpha - 0.06).abs() > 1e-4 && (bg_alpha - 0.14).abs() > 1e-4,
+            "shadow layer leaked into glass stream: bg_alpha={bg_alpha}"
+        );
+    }
+    // 每个 quad（6 顶点）的包围盒面积 ≤ 0.5 × rect 面积——覆盖式描边或
+    // bg 填充会以一个全 rect quad 形式出现。
+    for chunk in glass.as_chunks::<72>().0 {
+        let mut x_min = f32::MAX;
+        let mut y_min = f32::MAX;
+        let mut x_max = f32::MIN;
+        let mut y_max = f32::MIN;
+        for vertex in chunk.as_chunks::<12>().0 {
+            x_min = x_min.min(vertex[0]);
+            y_min = y_min.min(vertex[1]);
+            x_max = x_max.max(vertex[0]);
+            y_max = y_max.max(vertex[1]);
+        }
+        let area = (x_max - x_min) * (y_max - y_min);
+        assert!(
+            area <= rect_area * 0.5,
+            "glass stream contains a near-full-rect quad ({area} vs {rect_area})"
+        );
+    }
 }

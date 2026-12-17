@@ -85,7 +85,18 @@ impl CommandSurfaceShell {
 /// border color over-painted by an inset rounded rect in bg color), then
 /// the rounded shell background. Geometry only — hit tests and resize
 /// handles keep the original rect.
-pub(crate) fn build_command_surface_shell(verts: &mut Vec<f32>, shell: CommandSurfaceShell) {
+///
+/// v1.20.20: `backdrop` 切口（方案 §4）。Glass 模式跳过 2 层阴影 + border
+/// 覆盖块 + bg 填充（背景由 NSVisualEffectView 系统材质承担；保留 border
+/// 覆盖块会变成整片半透明灰罩盖住玻璃），改用 `push_rounded_rect_ring`
+/// 画 1px 真描边（focus ring 同款）；resize handles 保留（palette/
+/// completion 拖拽调宽高的视觉锚）。Metal 模式逐字节不变（恒等协议，
+/// 单元测试 3 锁定）。
+pub(crate) fn build_command_surface_shell(
+    verts: &mut Vec<f32>,
+    shell: CommandSurfaceShell,
+    backdrop: crate::glass_overlay::SurfaceBackdrop,
+) {
     let [x0, y0, x1, y1] = shell.popup_rect;
     let tokens = shell.tokens;
     let border_color = [
@@ -95,42 +106,59 @@ pub(crate) fn build_command_surface_shell(verts: &mut Vec<f32>, shell: CommandSu
         tokens.border_alpha,
     ];
 
-    // Dual-layer soft shadow (ambient occlusion + key light from above).
-    for layer in [tokens.ambient, tokens.key] {
-        if layer.alpha <= 0.0 {
-            continue;
+    match backdrop {
+        crate::glass_overlay::SurfaceBackdrop::Glass => {
+            // 玻璃域：无阴影（系统材质自带质感，双阴影会脏）、无 bg 填充，
+            // 1px ring 真描边（外缘 = popup_rect，内缩 1px，圆角同 token）。
+            crate::paint::primitives::push_rounded_rect_ring(
+                verts,
+                shell.popup_rect,
+                tokens.radius,
+                1.0,
+                border_color,
+                shell.bg_uv,
+            );
         }
-        push_rounded_rect(
-            verts,
-            [
-                x0 - layer.expand,
-                y0 - layer.expand + layer.offset_y,
-                x1 + layer.expand,
-                y1 + layer.expand + layer.offset_y,
-            ],
-            tokens.radius + layer.expand,
-            [0.0, 0.0, 0.0, layer.alpha],
-            shell.bg_uv,
-        );
-    }
+        crate::glass_overlay::SurfaceBackdrop::Metal => {
+            // Dual-layer soft shadow (ambient occlusion + key light from
+            // above).
+            for layer in [tokens.ambient, tokens.key] {
+                if layer.alpha <= 0.0 {
+                    continue;
+                }
+                push_rounded_rect(
+                    verts,
+                    [
+                        x0 - layer.expand,
+                        y0 - layer.expand + layer.offset_y,
+                        x1 + layer.expand,
+                        y1 + layer.expand + layer.offset_y,
+                    ],
+                    tokens.radius + layer.expand,
+                    [0.0, 0.0, 0.0, layer.alpha],
+                    shell.bg_uv,
+                );
+            }
 
-    // Rounded border stroke: outer rounded rect in border color, over-
-    // painted by the bg-colored rounded rect inset 1px — the surviving 1px
-    // rim follows the rounded outline.
-    push_rounded_rect(
-        verts,
-        shell.popup_rect,
-        tokens.radius,
-        border_color,
-        shell.bg_uv,
-    );
-    push_rounded_rect(
-        verts,
-        [x0 + 1.0, y0 + 1.0, x1 - 1.0, y1 - 1.0],
-        (tokens.radius - 1.0).max(0.0),
-        shell.bg_color,
-        shell.bg_uv,
-    );
+            // Rounded border stroke: outer rounded rect in border color, over-
+            // painted by the bg-colored rounded rect inset 1px — the surviving
+            // 1px rim follows the rounded outline.
+            push_rounded_rect(
+                verts,
+                shell.popup_rect,
+                tokens.radius,
+                border_color,
+                shell.bg_uv,
+            );
+            push_rounded_rect(
+                verts,
+                [x0 + 1.0, y0 + 1.0, x1 - 1.0, y1 - 1.0],
+                (tokens.radius - 1.0).max(0.0),
+                shell.bg_color,
+                shell.bg_uv,
+            );
+        }
+    }
 
     if shell.with_resize_handles {
         build_command_surface_resize_handles(verts, shell.popup_rect, shell.bg_uv);

@@ -4,8 +4,8 @@
 
 use super::{color_to_normalized, push_quad, NoteEditorDrawState};
 use crate::paint::text::{
-    note_card_width, note_display_window, NOTE_CARD_ACCENT_STRIPE_W, NOTE_CARD_INNER_PAD,
-    NOTE_CARD_LABEL, NOTE_CARD_LINE_H_CELLS, NOTE_CARD_LINE_H_MIN_PX, NOTE_CARD_TOP_OFFSET,
+    note_card_rect, note_display_window, NOTE_CARD_ACCENT_STRIPE_W, NOTE_CARD_INNER_PAD,
+    NOTE_CARD_LABEL, NOTE_CARD_LINE_H_CELLS, NOTE_CARD_LINE_H_MIN_PX,
 };
 use crate::renderer::MetalRenderer;
 
@@ -27,14 +27,11 @@ impl MetalRenderer {
         // [40cw, 80cw]). Height = 1 input line + 1 hint line + padding.
         // v1.12.24.1 (P1-3): geometry constants are the shared `paint::text`
         // note-card consts (single source of truth with the IME anchor).
+        // v1.20.20: rect 由 note_card_rect 纯函数发布（draw 与玻璃域 rect
+        // 同源，几何逐值不变）。
         let vp_w = ctx.viewport.0;
-        let target_w = note_card_width(vp_w, cw);
-        let popup_x0 = (vp_w - target_w) * 0.5;
-        let popup_x1 = popup_x0 + target_w;
-        let popup_y0 = ctx.top() + NOTE_CARD_TOP_OFFSET;
+        let [popup_x0, popup_y0, popup_x1, popup_y1] = note_card_rect(vp_w, ctx.top(), cw, ch);
         let line_h = (ch * NOTE_CARD_LINE_H_CELLS).max(ch + NOTE_CARD_LINE_H_MIN_PX);
-        let hint_h = ch * 1.2;
-        let popup_y1 = popup_y0 + line_h + hint_h + ch * 0.3;
 
         let mut verts = Vec::new();
         let (su, sv, suw, svh) = self.space_uv();
@@ -65,6 +62,7 @@ impl MetalRenderer {
                 theme_bg,
                 bg_uv,
             ),
+            self.glass_backdrop(crate::glass_overlay::GlassSurface::NoteEditor),
         );
 
         // Focus ring — the note editor captures keyboard input.

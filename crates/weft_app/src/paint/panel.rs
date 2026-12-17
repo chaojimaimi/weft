@@ -51,6 +51,14 @@ pub struct PanelDrawParams<'a> {
     pub footer_exhausted: bool,
 }
 
+/// v1.20.20: Compact 抽屉（panel）外框 rect 纯函数（物理 px，顶左原点）——
+/// draw 与玻璃域 rect 发布共用的唯一几何源（原 build_panel_vertices 内联
+/// :69-71 的抽函数，几何逐值不变：左缘 x0=0，顶=chrome_top，右=width_px，
+/// 底=视口底）。
+pub(crate) fn panel_drawer_rect(chrome_top: f32, width_px: f32, vp_h: f32) -> crate::layout::Rect {
+    [0.0, chrome_top, width_px, vp_h]
+}
+
 impl MetalRenderer {
     /// Build vertices for the right-side history panel overlay: a translucent
     /// background, a search box, and one row per finished block (newest first,
@@ -70,7 +78,6 @@ impl MetalRenderer {
         let panel_x = 0.0;
         let panel_cols = ((width_px / cw) as usize).max(1);
         let mut vertices = Vec::new();
-
         // v1.0 Warp-style: opaque semantic panel surface. UiColors keeps the
         // panel in the canvas luminance family for light/custom themes so
         // status text can remain readable on both surfaces.
@@ -87,13 +94,19 @@ impl MetalRenderer {
         // v0.9 W5: start the panel bg below the tab bar (chrome_top) so it
         // doesn't cover the tab bar, mirroring the content area.
         let chrome_top = self.layout_ctx.map(|c| c.chrome_top).unwrap_or(0.0);
-        push_quad(
-            &mut vertices,
-            [panel_x, chrome_top, panel_x + width_px, vp_h],
-            bg_uv,
-            [0.0; 4],
-            panel_bg,
-        );
+        // v1.20.20 glass cut: Glass 模式跳过 panel bg 大 quad（背景由系统
+        // 材质承担），右缘分隔线保留（区分面层的视觉锚）。
+        if self.glass_backdrop(crate::glass_overlay::GlassSurface::PanelSearch)
+            == crate::glass_overlay::SurfaceBackdrop::Metal
+        {
+            push_quad(
+                &mut vertices,
+                [panel_x, chrome_top, panel_x + width_px, vp_h],
+                bg_uv,
+                [0.0; 4],
+                panel_bg,
+            );
+        }
 
         // v0.9 fix: 1px separator on the right edge (Warp-style divider)
         // so the sidebar reads as a distinct surface, not floating content.

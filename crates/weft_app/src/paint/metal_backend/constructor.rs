@@ -77,6 +77,18 @@ impl MetalRenderer {
             // show the desktop through the (alpha-scaled) cell backgrounds.
             set_layer_opaque(&renderer.layer, renderer.opacity >= 1.0);
         }
+        // v1.20.20: 浮层玻璃容器安装（HUDWindow + WithinWindow，挂
+        // themeFrame）。失败（非主线程 / ObjC panic）返回 None →
+        // glass_active 保持 false → 全部浮层维持既有 Metal 绘制（恒等
+        // 回退协议）。必须在 attach_layer_to_nsview 之后：themeFrame 的
+        // 子 view 序假定 base Metal view 已就位。
+        if let Some(handles) = crate::glass_overlay::install_glass(window, &renderer.device) {
+            renderer.glass_handles.replace(Some(handles));
+            renderer.glass_active.set(true);
+            info!("glass overlay container installed (HUDWindow/WithinWindow)");
+        } else {
+            info!("glass overlay container unavailable; overlays keep Metal backdrops");
+        }
         // PLAN_zoom Z-f (Appendix E-2): displayLayer pull wiring runs AFTER
         // the layer attach -- delegate + redraw policy need the live layer.
         // (app_runtime's install_zoom_sequence_hook runs pre-attach and only
@@ -439,6 +451,17 @@ impl MetalRenderer {
                 capacity: Cell::new(0),
                 low_usage_frames: LowUsageCounter::new(),
             },
+            // v1.20.20: 玻璃组默认未安装（headless 构造必然如此）；生产
+            // new() 在 attach 之后 install，成功才置 glass_active。
+            glass_handles: RefCell::new(None),
+            glass_active: Cell::new(false),
+            glass_owner: Cell::new(None),
+            glass_rect: Cell::new(None),
+            glass_overlay_vertices: RefCell::new(Vec::new()),
+            glass_overlay_ring: RefCell::new(Vec::new()),
+            glass_overlay_ring_idx: Cell::new(0),
+            glass_overlay_capacity: Cell::new(0),
+            glass_overlay_low_usage: LowUsageCounter::new(),
         }
     }
 

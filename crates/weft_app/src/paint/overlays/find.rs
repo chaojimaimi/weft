@@ -67,6 +67,7 @@ impl MetalRenderer {
                 theme_bg,
                 bg_uv,
             ),
+            self.glass_backdrop(crate::glass_overlay::GlassSurface::Find),
         );
 
         // F6: Focus ring — the Find popup captures keyboard input while open,

@@ -463,4 +463,27 @@ pub struct MetalRenderer {
     /// latency margin (see `P1StreamRing` / P2-1). Empty until atlas page 0
     /// exhausts, so the common session never allocates it.
     pub(crate) p1_stream_ring: crate::paint::metal_backend::P1StreamRing,
+    /// v1.20.20: 浮层玻璃容器句柄（`install_glass` 成功时 Some；失败保持
+    /// None → `glass_active=false` → 全部浮层维持既有 Metal 绘制的回退
+    /// 恒等协议）。`RefCell` 理由同 `pane_instance_ranges`：draw() 持有
+    /// `self.layer` 的不可变借用整帧，`&mut self` setter 不可用。
+    pub(crate) glass_handles: RefCell<Option<crate::glass_overlay::GlassHandles>>,
+    /// v1.20.20: 玻璃生效开关。install 成功置位；false 时所有背景切口与
+    /// draw 分流不生效（单元 3 的 Metal 恒等测试兜底）。
+    pub(crate) glass_active: Cell<bool>,
+    /// v1.20.20: 本帧玻璃属主。`draw_overlay_stack` 每帧由分配器写入；
+    /// 背景 `glass_backdrop()` 切口读它决定是否跳背景。
+    pub(crate) glass_owner: Cell<Option<crate::glass_overlay::GlassSurface>>,
+    /// v1.20.20: 本帧玻璃域 rect（外扩后，物理 px，顶左原点）。玻璃 pass
+    /// 的 translate 偏移与 viewport 尺寸都以此为准（方案 §5.1 术语钉死）。
+    pub(crate) glass_rect: Cell<Option<crate::layout::Rect>>,
+    /// v1.20.20: 玻璃 overlay 内容顶点流（窗口坐标）。属主浮层内容改推
+    /// 此流；encode 阶段由 glass pass translate 后上传绘制并 drain。
+    pub(crate) glass_overlay_vertices: RefCell<Vec<f32>>,
+    /// v1.20.20: glass overlay 流的 triple-buffered 上传 ring（模式同
+    /// `vertex_buffer_ring`；独立 ring 以免与 base 上传互相挤占 ring 序）。
+    pub(crate) glass_overlay_ring: RefCell<Vec<metal::Buffer>>,
+    pub(crate) glass_overlay_ring_idx: Cell<usize>,
+    pub(crate) glass_overlay_capacity: Cell<u64>,
+    pub(crate) glass_overlay_low_usage: crate::paint::metal_backend::LowUsageCounter,
 }

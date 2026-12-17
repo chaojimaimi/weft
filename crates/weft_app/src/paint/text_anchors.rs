@@ -54,6 +54,20 @@ pub(crate) fn note_card_width(vp_w: f32, cw: f32) -> f32 {
         .min((vp_w - 16.0).max(cw * 8.0))
 }
 
+/// v1.20.20: note card 外框 rect 纯函数（物理 px，顶左原点 `[x0, y0, x1,
+/// y1]`）——draw 与玻璃域 rect 发布共用的唯一几何源（原
+/// `build_note_editor_vertices` 内联 :30-37 的抽函数，几何逐值不变）。
+pub(crate) fn note_card_rect(vp_w: f32, top: f32, cw: f32, ch: f32) -> crate::layout::Rect {
+    let target_w = note_card_width(vp_w, cw);
+    let popup_x0 = (vp_w - target_w) * 0.5;
+    let popup_x1 = popup_x0 + target_w;
+    let popup_y0 = top + NOTE_CARD_TOP_OFFSET;
+    let line_h = (ch * NOTE_CARD_LINE_H_CELLS).max(ch + NOTE_CARD_LINE_H_MIN_PX);
+    let hint_h = ch * 1.2;
+    let popup_y1 = popup_y0 + line_h + hint_h + ch * 0.3;
+    [popup_x0, popup_y0, popup_x1, popup_y1]
+}
+
 /// v1.12.24.1 (N-4): cell-based display window for the note editor buffer.
 /// The v1.7.3 char-count math drew the caret at half the text extent for CJK
 /// (each char = 2 cells) and never scrolled, so the caret parked once the

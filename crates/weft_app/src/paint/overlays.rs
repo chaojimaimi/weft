@@ -155,6 +155,7 @@ impl MetalRenderer {
                 theme_bg,
                 bg_uv,
             ),
+            self.glass_backdrop(crate::glass_overlay::GlassSurface::ContextMenu),
         );
 
         // Items.
@@ -259,6 +260,7 @@ impl MetalRenderer {
                 theme_bg,
                 bg_uv,
             ),
+            self.glass_backdrop(crate::glass_overlay::GlassSurface::Completion),
         );
 
         // F4: formal state. When there are no matches, show the Empty status

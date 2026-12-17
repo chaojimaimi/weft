@@ -48,6 +48,34 @@ impl crate::renderer::MetalRenderer {
             palette,
             settings,
         } = *fx;
+        // v1.20.20 浮层玻璃容器（方案 §5.2 draw 分流）：玻璃生效时由分配器
+        // 选出玻璃属主；属主浮层的内容顶点改推 `overlay_vertices` 流（#2
+        // CAMetalLayer），其余浮层/内容维持 base 流现状。分配器槽位序见
+        // `glass_overlay::glass_owner`；PanelSearch 开态 = drawer 可见（与
+        // input_router 的聚焦谓词刻意分叉：玻璃是视觉域分配，「侧栏可见即
+        // 玻璃」）；Completion = matches 非空；Prompt = editor 模式激活。
+        let glass_open: [bool; crate::glass_overlay::GLASS_SURFACE_COUNT] = [
+            self.note_editor_state.is_some(),
+            palette.is_some(),
+            settings.is_some(),
+            self.find_state.is_some(),
+            self.context_menu_target.is_some(),
+            panel.is_some(),
+            completions.is_some_and(|(matches, _, _)| !matches.is_empty()),
+            prompt.is_some(),
+        ];
+        let glass_owner = if self.glass_active.get() {
+            crate::glass_overlay::glass_owner(glass_open)
+        } else {
+            None
+        };
+        // 背景切口（shell/settings/prompt/panel 的 glass_backdrop）在
+        // builder 内部读这个 Cell——必须先写再 build。
+        self.glass_owner.set(glass_owner);
+        let mut overlay_vertices: Vec<f32> = Vec::new();
+        let routes_glass =
+            |surface: crate::glass_overlay::GlassSurface| glass_owner == Some(surface);
+
         // v1.20.19 (round-4 UI): dim inactive panes (25% black) so focus
         // ownership reads at a glance in split layouts. Placed at the HEAD of
         // the overlay stack (review P2-1): palette/settings/context menu/find/
@@ -94,15 +122,18 @@ impl crate::renderer::MetalRenderer {
 
         // Overlay the editor input box at the bottom (Editor mode only).
         if let Some(p) = prompt {
-            vertices.extend_from_slice(&self.build_prompt_vertices(
-                p,
-                cursor_blink_phase,
-                cursor_blink_on,
-            ));
+            let verts = self.build_prompt_vertices(p, cursor_blink_phase, cursor_blink_on);
+            if routes_glass(crate::glass_overlay::GlassSurface::Prompt) {
+                overlay_vertices.extend_from_slice(&verts);
+            } else {
+                vertices.extend_from_slice(&verts);
+            }
         }
 
         // Completion popup (split out from prompt — overlay refactor commit 2).
         // Positioned above the prompt input box using the same geometry.
+        // v1.20.20: layout 捕获给玻璃域 rect 发布复用（与 builder 同源）。
+        let mut completion_layout: Option<crate::layout::CompletionLayout> = None;
         if let Some((matches, selected, hovered)) = completions {
             if !matches.is_empty() {
                 let visual_prompt = prompt.map(|p| {
@@ -127,16 +158,25 @@ impl crate::renderer::MetalRenderer {
                     self.popup_max_rows,
                     self.popup_width_scale,
                 ) {
-                    vertices.extend_from_slice(
-                        &self.build_completion_vertices(matches, selected, hovered, layout),
-                    );
+                    completion_layout = Some(layout);
+                    let verts = self.build_completion_vertices(matches, selected, hovered, layout);
+                    if routes_glass(crate::glass_overlay::GlassSurface::Completion) {
+                        overlay_vertices.extend_from_slice(&verts);
+                    } else {
+                        vertices.extend_from_slice(&verts);
+                    }
                 }
             }
         }
 
         // Paint Compact drawer above terminal-local overlays; modals stay above it.
         if let Some(p) = panel {
-            vertices.extend_from_slice(&self.build_panel_vertices(p));
+            let verts = self.build_panel_vertices(p);
+            if routes_glass(crate::glass_overlay::GlassSurface::PanelSearch) {
+                overlay_vertices.extend_from_slice(&verts);
+            } else {
+                vertices.extend_from_slice(&verts);
+            }
         }
 
         // Command Palette overlay (v0.7) — centered floating window.
@@ -146,19 +186,32 @@ impl crate::renderer::MetalRenderer {
             // `scale_vertex_alpha`).
             let mut verts = self.build_palette_vertices(p);
             crate::paint::primitives::scale_vertex_alpha(&mut verts, p.reveal);
-            vertices.extend_from_slice(&verts);
+            if routes_glass(crate::glass_overlay::GlassSurface::Palette) {
+                overlay_vertices.extend_from_slice(&verts);
+            } else {
+                vertices.extend_from_slice(&verts);
+            }
         }
 
         // v1.0 S1: Settings panel (Cmd+,) — centered modal overlay.
         if let Some(s) = settings {
             let mut verts = self.build_settings_vertices(*s);
             crate::paint::primitives::scale_vertex_alpha(&mut verts, s.reveal);
-            vertices.extend_from_slice(&verts);
+            if routes_glass(crate::glass_overlay::GlassSurface::Settings) {
+                overlay_vertices.extend_from_slice(&verts);
+            } else {
+                vertices.extend_from_slice(&verts);
+            }
         }
 
         // Context menu overlay (F7) — drawn at mouse position.
         if let Some((x, y, _block_id, selection)) = &self.context_menu_target {
-            vertices.extend_from_slice(&self.build_context_menu_vertices(*x, *y, *selection));
+            let verts = self.build_context_menu_vertices(*x, *y, *selection);
+            if routes_glass(crate::glass_overlay::GlassSurface::ContextMenu) {
+                overlay_vertices.extend_from_slice(&verts);
+            } else {
+                vertices.extend_from_slice(&verts);
+            }
         }
 
         // FindInGrid bar (v0.8 B3) — top banner with query + match count,
@@ -168,7 +221,11 @@ impl crate::renderer::MetalRenderer {
             let mut verts = self.build_find_vertices(find);
             // v1.14.0 (T1): alpha post-pass (palette/settings twin).
             crate::paint::primitives::scale_vertex_alpha(&mut verts, find.reveal);
-            vertices.extend_from_slice(&verts);
+            if routes_glass(crate::glass_overlay::GlassSurface::Find) {
+                overlay_vertices.extend_from_slice(&verts);
+            } else {
+                vertices.extend_from_slice(&verts);
+            }
         }
 
         // v1.7.3-C: Inline note editor — top-center card with "Note: [buffer|]".
@@ -177,7 +234,11 @@ impl crate::renderer::MetalRenderer {
             let mut verts = self.build_note_editor_vertices(note);
             // v1.14.0 (T1): alpha post-pass (palette/settings twin).
             crate::paint::primitives::scale_vertex_alpha(&mut verts, note.reveal);
-            vertices.extend_from_slice(&verts);
+            if routes_glass(crate::glass_overlay::GlassSurface::NoteEditor) {
+                overlay_vertices.extend_from_slice(&verts);
+            } else {
+                vertices.extend_from_slice(&verts);
+            }
         }
 
         // v0.9 H1: Tab bar — drawn at the top of the window. The content
@@ -263,6 +324,123 @@ impl crate::renderer::MetalRenderer {
                 }
             }
         }
+
+        // v1.20.20: 玻璃域 rect 发布 + sync（方案 §5.4）。rect 纯函数与
+        // builder 同源（§4 表）；玻璃域 = 外扩后 rect（expand_glass_rect）。
+        // sync 的 alpha = reveal（有动画浮层），与内容 scale_vertex_alpha
+        // 的 reveal 各管各的（方案 §2 sibling 决策——避免 reveal² 双重淡入）。
+        if let Some(surface) = glass_owner {
+            let cw = self.cell_width() as f32;
+            let ch = self.cell_height() as f32;
+            let rect = match surface {
+                crate::glass_overlay::GlassSurface::Palette => palette.map(|p| {
+                    crate::palette_component::derive_palette_layout(
+                        &draw_ctx,
+                        p.entries.len(),
+                        p.selection,
+                        p.form.map(|form| form.fields.len()),
+                        self.popup_max_rows,
+                        self.popup_width_scale,
+                    )
+                    .popup_rect()
+                }),
+                crate::glass_overlay::GlassSurface::Settings => settings.and_then(|s| {
+                    let footer_pair_widths = crate::settings_component::settings_footer_widths(cw);
+                    crate::layout::layout_settings(
+                        self.viewport.0,
+                        self.viewport.1,
+                        cw,
+                        ch,
+                        crate::overlay::SettingsTab::ALL.len(),
+                        s.error.is_some(),
+                        &footer_pair_widths,
+                        s.is_narrow,
+                        s.drill_down,
+                    )
+                    .map(|layout| layout.box_rect)
+                }),
+                crate::glass_overlay::GlassSurface::Find => self
+                    .find_state
+                    .as_ref()
+                    .map(|find| crate::layout::layout_find(&draw_ctx, find.total).popup_rect),
+                crate::glass_overlay::GlassSurface::NoteEditor => Some(
+                    crate::paint::text::note_card_rect(draw_ctx.viewport.0, draw_ctx.top(), cw, ch),
+                ),
+                crate::glass_overlay::GlassSurface::ContextMenu => {
+                    self.context_menu_target.as_ref().map(|(x, y, _, _)| {
+                        crate::layout::layout_context_menu(&draw_ctx, *x, *y, self.scale as f32)
+                            .menu_rect
+                    })
+                }
+                crate::glass_overlay::GlassSurface::PanelSearch => panel.map(|p| {
+                    crate::paint::panel::panel_drawer_rect(
+                        draw_ctx.chrome_top,
+                        p.width_px,
+                        self.viewport.1,
+                    )
+                }),
+                crate::glass_overlay::GlassSurface::Completion => {
+                    completion_layout.map(|layout| layout.popup_rect)
+                }
+                crate::glass_overlay::GlassSurface::Prompt => prompt.map(|p| {
+                    // v1.20.20 M1（rust-reviewer 处方）：与 builder 同源——
+                    // 直接取 prompt_layout_for_buffer 返回的滚动后 layout
+                    // （元组 .1 = layout_prompt(scroll 后)）的 box_rect，
+                    // 不再以 scroll=0 重算（旧等值仅因 box_rect 不依赖
+                    // scroll_offset，该隐式耦合已消除）。
+                    crate::paint::prompt::prompt_layout_for_buffer(&draw_ctx, p.lines, p.cursor)
+                        .1
+                        .box_rect
+                }),
+            };
+            let reveal = match surface {
+                crate::glass_overlay::GlassSurface::Palette => {
+                    palette.map(|p| p.reveal).unwrap_or(1.0)
+                }
+                crate::glass_overlay::GlassSurface::Settings => {
+                    settings.map(|s| s.reveal).unwrap_or(1.0)
+                }
+                crate::glass_overlay::GlassSurface::Find => self
+                    .find_state
+                    .as_ref()
+                    .map(|find| find.reveal)
+                    .unwrap_or(1.0),
+                crate::glass_overlay::GlassSurface::NoteEditor => self
+                    .note_editor_state
+                    .as_ref()
+                    .map(|note| note.reveal)
+                    .unwrap_or(1.0),
+                // ContextMenu / PanelSearch / Completion / Prompt：无 reveal
+                // 动画，玻璃 alpha 恒 1。
+                _ => 1.0,
+            };
+            if let Some(rect) = rect {
+                let expanded = crate::glass_overlay::expand_glass_rect(rect, surface.tier());
+                self.glass_rect.set(Some(expanded));
+                if let Some(handles) = self.glass_handles.borrow_mut().as_mut() {
+                    crate::glass_overlay::sync_glass(
+                        handles,
+                        surface,
+                        rect,
+                        self.scale,
+                        f64::from(reveal),
+                    );
+                }
+            } else {
+                // 异常几何（rect 纯函数不可得）：回退隐藏，维持恒等协议。
+                self.glass_rect.set(None);
+                if let Some(handles) = self.glass_handles.borrow().as_ref() {
+                    crate::glass_overlay::set_glass_visible(handles, false);
+                }
+            }
+        } else {
+            self.glass_rect.set(None);
+            if let Some(handles) = self.glass_handles.borrow().as_ref() {
+                crate::glass_overlay::set_glass_visible(handles, false);
+            }
+        }
+        // encode 侧 glass pass 在 present 前 drain 这条流（glass_pass.rs）。
+        *self.glass_overlay_vertices.borrow_mut() = overlay_vertices;
     }
 
     /// v1.12.27b (P1-01): verbatim move of draw()'s present segment
@@ -312,6 +490,10 @@ impl crate::renderer::MetalRenderer {
         let styled_paint_us = self.styled_paint_us_counter.get();
         // v1.4.2 Phase B3: dual-stream grid counters (bg=8 floats/run,
         // glyph=16 floats/cell; upload_bytes = (verts+bg+glyph)·4).
+        // v1.20.20 口径注记：玻璃 overlay 流（renderer.glass_overlay_vertices，
+        // #2 CAMetalLayer pass）不计入 vertex_count / grid_upload_bytes——
+        // 与既有 frame_trace 口径保持不变（方案 §7 风险表末行「注记口径
+        // 差异」选项）；玻璃帧的额外上传量暂无独立计数。
         let grid_bg_instances = bg_stream.len() / 8;
         let grid_glyph_instances = glyph_stream.len() / 16;
         let grid_upload_bytes = (vertices.len() + bg_stream.len() + glyph_stream.len()) as u64 * 4;

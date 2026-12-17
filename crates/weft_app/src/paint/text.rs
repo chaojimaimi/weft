@@ -378,10 +378,12 @@ impl MetalRenderer {
 // companion file above; re-exported so every existing
 // `crate::paint::text::<item>` path (redraw_controller, overlays/note.rs)
 // keeps resolving unchanged.
+// v1.20.20: note_card_width/NOTE_CARD_TOP_OFFSET 撤出再导出——几何收敛进
+// note_card_rect（唯一消费方在 note_layout 内部），外部路径用 note_card_rect。
 pub(crate) use note_layout::{
-    find_ime_area, note_card_width, note_display_window, note_editor_ime_area, panel_ime_area,
+    find_ime_area, note_card_rect, note_display_window, note_editor_ime_area, panel_ime_area,
     NOTE_CARD_ACCENT_STRIPE_W, NOTE_CARD_INNER_PAD, NOTE_CARD_LABEL, NOTE_CARD_LINE_H_CELLS,
-    NOTE_CARD_LINE_H_MIN_PX, NOTE_CARD_TOP_OFFSET,
+    NOTE_CARD_LINE_H_MIN_PX,
 };
 
 #[path = "text_anchors.rs"]

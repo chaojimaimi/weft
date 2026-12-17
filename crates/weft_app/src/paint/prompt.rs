@@ -219,7 +219,14 @@ impl MetalRenderer {
         let bg_uv = [su, sv + svh, su + suw, sv];
 
         // Uniform window background for the input area (no distinct panel).
-        push_quad(&mut verts, layout.box_rect, bg_uv, [0.0; 4], box_bg);
+        // v1.20.20 glass cut（方案 §4 prompt 行 + §7 风险表）：Glass 模式
+        // 跳过 box bg quad——玻璃不透明度由系统材质管，与窗口 opacity 的
+        // 联动在玻璃模式下跳过（已知语义差异，记录在案）。
+        if self.glass_backdrop(crate::glass_overlay::GlassSurface::Prompt)
+            == crate::glass_overlay::SurfaceBackdrop::Metal
+        {
+            push_quad(&mut verts, layout.box_rect, bg_uv, [0.0; 4], box_bg);
+        }
 
         // Ctrl+R search UI replaces the normal prompt.
         if let Some((query, selected)) = p.search {

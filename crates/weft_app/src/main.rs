@@ -49,6 +49,9 @@ mod focus_controller;
 mod frame_trace;
 mod geometry_controller;
 mod glyph;
+// v1.20.20: 浮层玻璃容器（HUDWindow + WithinWindow 玻璃组 + CAMetalLayer
+// #2 overlay 层 + 分配器/换算纯函数）。
+mod glass_overlay;
 mod ime;
 mod ime_event_controller;
 mod input_router;

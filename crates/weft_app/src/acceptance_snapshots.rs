@@ -290,7 +290,12 @@ fn layout_scene_snapshot() -> Value {
         [0.0, 0.0, 1.0, 1.0],
     );
     let mut shell_vertices = Vec::new();
-    build_command_surface_shell(&mut shell_vertices, shell);
+    // v1.20.20: the snapshot freezes the METAL backdrop path (glass off).
+    build_command_surface_shell(
+        &mut shell_vertices,
+        shell,
+        crate::glass_overlay::SurfaceBackdrop::Metal,
+    );
 
     json!({
         "schema": 1,

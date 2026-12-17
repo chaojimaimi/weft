@@ -15,6 +15,9 @@ use crate::renderer::MetalRenderer;
 
 mod buffer_capacity;
 mod constructor;
+// v1.20.20: 浮层玻璃容器 encode 侧——#2 CAMetalLayer render pass + 双
+// drawable present（live_resize 手动 present 分支接管）。
+mod glass_pass;
 mod grid_instances;
 pub(crate) use buffer_capacity::LowUsageCounter;
 // v1.20.16 (B3): the shared page-1 stream upload ring (renderer field type).
@@ -682,29 +685,18 @@ impl MetalRenderer {
         // R3 task 6: ENCODE segment ends here (just before commit). Register a
         // GPU-completion handler so we can correlate the async GPU finish back
         // to this frame's id. The handler captures the submit timestamp and
-        // posts FrameGpuComplete to the global channel drained on the main
+        // posts FrameGpuComplete to the global frame-trace channel drained on the main
         // thread next frame. Triple-buffering means this lands 1–2 frames late.
         self.frame_trace.borrow_mut().encode_end();
         register_gpu_completion_handler(command_buffer);
-        if self.live_resize_active {
-            // Phase E (Warp parity): serialize the gesture present — the pool
-            // drains so next_drawable always vends the NEW size.
-            // v1.18.2 WP4 (PLAN_v1182 §4-A3): gesture-frame wait probe —
-            // same RECONCILE_PROBE shape as the idle path branch above;
-            // clock starts AFTER commit() (pure wait口径, rust-reviewer
-            // P2-1, matching the idle path branch).
-            command_buffer.commit();
-            let wait_started = std::time::Instant::now();
-            command_buffer.wait_until_completed();
-            let wait_ms = wait_started.elapsed().as_millis();
-            if present_wait_should_warn(wait_ms) {
-                tracing::warn!(ms = wait_ms, "drag present wait");
-            }
-            drawable.present();
-        } else {
-            command_buffer.present_drawable(drawable);
-            command_buffer.commit();
-        }
+        // v1.20.20: glass overlay pass 编码 + base/#2 双 drawable present
+        // （live_resize 手动 present 分支一并接管——见 glass_pass.rs 文档）。
+        crate::paint::metal_backend::glass_pass::encode_and_present_glass(
+            self,
+            command_buffer,
+            drawable,
+            self.live_resize_active,
+        );
         // PLAN_zoom Z-f (E-3 nesting rule): same handoff point as the idle
         // path above -- streams + watermark move into the frame cache before
         // the flush so a nested displayLayer dedups against the new drawable
