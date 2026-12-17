@@ -45,8 +45,9 @@ objc2-foundation = { version = "0.2", features = ["NSArray", "NSData", "NSGeomet
 # lockFocus + NSBezierPath (deprecated lockFocus is allow(deprecated)'d at
 # the call site).
 # v1.20.20: +NSVisualEffectView — 浮层玻璃容器（HUDWindow 材质背景）。
-# 仅此一个 feature；不需要 NSTextField 系（内容不迁原生）。
-objc2-app-kit = { version = "0.2", features = ["NSAccessibility", "NSAccessibilityConstants", "NSAccessibilityElement", "NSAccessibilityProtocols", "NSApplication", "NSWindow", "NSView", "NSRunningApplication", "libc", "NSMenu", "NSMenuItem", "NSImage", "NSTextInputContext", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSAlert", "NSButton", "NSDockTile", "NSBezierPath", "NSColor", "NSGraphics", "NSVisualEffectView"] }
+# v1.20.20 验收修①: +NSAppearance — 玻璃外观随主题（DarkAqua/Aqua）。
+# 仅这两个 feature；不需要 NSTextField 系（内容不迁原生）。
+objc2-app-kit = { version = "0.2", features = ["NSAccessibility", "NSAccessibilityConstants", "NSAccessibilityElement", "NSAccessibilityProtocols", "NSApplication", "NSWindow", "NSView", "NSRunningApplication", "libc", "NSMenu", "NSMenuItem", "NSImage", "NSTextInputContext", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSAlert", "NSButton", "NSDockTile", "NSBezierPath", "NSColor", "NSGraphics", "NSVisualEffectView", "NSAppearance"] }
 objc2-quartz-core = { version = "0.2", features = ["CAMetalLayer", "CATransaction"] }
 objc2-user-notifications = { version = "=0.2.2", features = ["UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSound", "UNNotification", "UNNotificationResponse", "UNNotificationTrigger", "block2"] }
 block2 = "=0.5.1"

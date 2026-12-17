@@ -95,14 +95,27 @@ pub(crate) const POPUP_GLASS_RADIUS_PT: f64 = 12.0;
 /// 玻璃域 rect：表面 rect 按分档外扩（方案 §5.1 术语钉死——setFrame、#2
 /// drawableSize、translate 偏移、圆角分档全部以玻璃域为准；若层 frame 用
 /// 外扩 rect 而 drawable/translate 用未外扩 rect，内容按 (w+64)/w 拉伸）。
-pub(crate) fn expand_glass_rect(rect: Rect, tier: GlassTier) -> Rect {
-    match tier {
+///
+/// v1.20.20 验收修②：外扩后与内容区 `bounds`（`[0, vp_w] × [chrome_top,
+/// vp_h]`）求交——防 find 条（锚点 ctx.top()+10）外扩 32 越顶 22px 把玻璃
+/// 推上 tab 条。贴边档外扩恒 0，钳制对它是恒等。调用方保证 rect ⊆ 内容区
+/// （各 layout 纯函数都夹在视口内），退化交叠实际不可达；退化时原样返回
+/// 交集，下游 `max(1.0)` 守卫兜底。
+pub(crate) fn expand_glass_rect(rect: Rect, tier: GlassTier, bounds: Rect) -> Rect {
+    let expanded = match tier {
         GlassTier::Popup => {
             let m = POPUP_GLASS_MARGIN_PHYS;
             [rect[0] - m, rect[1] - m, rect[2] + m, rect[3] + m]
         }
         GlassTier::Edge => rect,
-    }
+    };
+    // 逐边求交（[x0,y0,x1,y1] 半开区间语义，min/max 各取内缘）。
+    [
+        expanded[0].max(bounds[0]),
+        expanded[1].max(bounds[1]),
+        expanded[2].min(bounds[2]),
+        expanded[3].min(bounds[3]),
+    ]
 }
 
 /// 玻璃分配器（方案 §3）：单窗口单玻璃组，`open` 按 [`GLASS_SURFACE_COUNT`]
@@ -144,6 +157,53 @@ pub(crate) fn translate_to_surface_local(vertices: &[f32], rect: Rect) -> Vec<f3
         vertex[1] -= rect[1];
     }
     local
+}
+
+// ── 外观随主题（v1.20.20 验收修①）──────────────────────────────────────
+
+/// 修①纯逻辑：主题暗 → DarkAqua 外观名，浅 → Aqua。玻璃显式
+/// `setAppearance` 让 HUDWindow 材质的 tint 与终端主题一致——否则暗主题
+/// 下玻璃发灰/浅主题下发暗（NSVisualEffectView 默认跟随 window 外观，
+/// 不跟随内容主题）。返回值即 AppKit 常量的字符串字面量，apply 侧经
+/// typed static（`NSAppearanceNameDarkAqua`/`NSAppearanceNameAqua`）取用，
+/// 单测锁死两名字防漂移。
+pub(crate) fn appearance_name_str(is_dark: bool) -> &'static str {
+    if is_dark {
+        "NSAppearanceNameDarkAqua"
+    } else {
+        "NSAppearanceNameAqua"
+    }
+}
+
+/// 修①应用：glass 与 overlay **两个 view 都 setAppearance**。NSView 的
+/// appearance setter 在 objc2-app-kit 0.2.2 无 typed 绑定 → msg_send，
+/// catch_unwind 兜底（ObjC panic 只降级外观，不崩帧）。外观查询失败
+/// （appearanceNamed None）同样只 warn 降级。
+fn apply_appearance(handles: &GlassHandles, is_dark: bool) {
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceName, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        // 纯函数名字面量 → typed static 一一对应（字面量漂移会被
+        // appearance_name_follows_theme_darkness 单测抓住）。
+        let name: &NSAppearanceName = match appearance_name_str(is_dark) {
+            "NSAppearanceNameDarkAqua" => NSAppearanceNameDarkAqua,
+            "NSAppearanceNameAqua" => NSAppearanceNameAqua,
+            other => {
+                tracing::warn!("unknown glass appearance name {other}; defaulting to Aqua");
+                NSAppearanceNameAqua
+            }
+        };
+        let Some(appearance) = NSAppearance::appearanceNamed(name) else {
+            tracing::warn!("appearanceNamed returned nil; glass appearance stale");
+            return;
+        };
+        let _: () = msg_send![&*handles.glass, setAppearance: &*appearance];
+        let _: () = msg_send![&*handles.overlay, setAppearance: &*appearance];
+    }));
+    if result.is_err() {
+        tracing::warn!("glass appearance msg_send panicked; appearance left stale");
+    }
 }
 
 // ── objc2 子类（评审 P2：两个 define_class!；P0：hitTest 恒 nil）────────
@@ -224,6 +284,10 @@ pub(crate) struct GlassHandles {
     /// 上次 sync 的分档——圆角随档位走（popup 12 / edge 0），tier 变化必须
     /// 重设（panel[Edge] 关闭 → palette[Popup] 开启等切换场景）。
     last_tier: Option<GlassTier>,
+    /// 上次 sync 的主题外观（true = 暗主题）——修①：外观随主题（
+    /// DarkAqua/Aqua），变更才写（与 last_tier 同守卫模式）；切主题
+    /// （toggle_theme → set_theme）下一帧自动生效。
+    last_appearance: Option<bool>,
 }
 
 /// 分档圆角（逻辑 pt，CALayer cornerRadius）：popup 12 / edge 0——贴边档
@@ -391,6 +455,7 @@ pub(crate) fn install_glass(
             last_alpha: -1.0,
             last_drawable: (0, 0),
             last_tier: None,
+            last_appearance: None,
         })
     }))
     .unwrap_or_else(|err| {
@@ -399,28 +464,33 @@ pub(crate) fn install_glass(
     })
 }
 
-/// 每帧同步（方案 §5.1）：物理顶左 rect → Cocoa 底左换算 + 分档外扩；
-/// rect/alpha/scale 变化才 setFrame。守卫成本口径（M3，如实化）：浮层关
-/// 闭帧近零成本（本函数不被调用）；玻璃开帧为常数个 ObjC 探针消息
-/// （window()/contentView()/superview()/backingScaleFactor()/bounds()/
-/// convertRect），守卫跳过的是 setFrame/drawableSize 状态写入。返回
-/// true 表示玻璃组可见且已定位。`alpha` = reveal（有动画浮层由调用方传
-/// reveal，无动画浮层传 1.0）。
+/// 每帧同步（方案 §5.1）：物理顶左 rect → 玻璃域（分档外扩 + 修②内容区
+/// 钳制）→ Cocoa 底左换算；rect/alpha/scale 变化才 setFrame。守卫成本口
+/// 径（M3，如实化）：浮层关闭帧近零成本（本函数不被调用）；玻璃开帧为
+/// 常数个 ObjC 探针消息（window()/contentView()/superview()/
+/// backingScaleFactor()/bounds()/convertRect），守卫跳过的是
+/// setFrame/drawableSize 状态写入。返回 true 表示玻璃组可见且已定位。
+/// `alpha` = reveal（有动画浮层由调用方传 reveal，无动画浮层传 1.0）。
+/// `bounds` = 内容区 rect（`[0, vp_w] × [chrome_top, vp_h]`，修②钳制域）；
+/// `is_dark` = 主题暗态（修①外观跟随，与 last_tier 同守卫模式）。
 pub(crate) fn sync_glass(
     handles: &mut GlassHandles,
     surface: GlassSurface,
     rect_phys: Rect,
+    bounds: Rect,
     scale: f64,
     alpha: f64,
+    is_dark: bool,
 ) -> bool {
     let tier = surface.tier();
-    let margin = match tier {
-        GlassTier::Popup => POPUP_GLASS_MARGIN_PHYS as f64,
-        GlassTier::Edge => 0.0,
-    };
+    // 玻璃域唯一来源：分档外扩 + 修②内容区钳制。frame/drawableSize/
+    // glass_rect（调用方发布）全部以这一个值为准——外扩与钳制分离会造成
+    // 帧位置与内容域错位（拉伸/越顶）。展开后 margin 归零：钳制后的
+    // 玻璃域就是最终几何，不再二次外扩。
+    let expanded = expand_glass_rect(rect_phys, tier, bounds);
     let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         let window = handles.glass.window()?;
-        glass_frame_in_theme(&window, rect_phys.map(f64::from), margin)
+        glass_frame_in_theme(&window, expanded.map(f64::from), 0.0)
     }))
     .unwrap_or_else(|err| {
         tracing::warn!("glass sync ObjC probe panicked: {err:?}");
@@ -437,14 +507,19 @@ pub(crate) fn sync_glass(
         apply_tier_radius(handles, tier_radius_pt(tier));
         handles.last_tier = Some(tier);
     }
+    // v1.20.20 验收修①：外观随主题（DarkAqua/Aqua），两 view 同设；变更
+    // 才写（last_appearance 守卫），切主题下一帧自动生效。
+    if handles.last_appearance != Some(is_dark) {
+        apply_appearance(handles, is_dark);
+        handles.last_appearance = Some(is_dark);
+    }
     let frame_tuple = (
         frame.origin.x,
         frame.origin.y,
         frame.size.width,
         frame.size.height,
     );
-    // #2 drawableSize = 玻璃域（外扩后）物理尺寸。
-    let expanded = expand_glass_rect(rect_phys, tier);
+    // #2 drawableSize = 玻璃域（外扩+钳制后）物理尺寸。
     let drawable = (
         (expanded[2] - expanded[0]).round().max(1.0) as u64,
         (expanded[3] - expanded[1]).round().max(1.0) as u64,

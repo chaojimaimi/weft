@@ -107,7 +107,20 @@ impl MetalRenderer {
         // v1.11.6 (C2): merged popup/sidebar lighten expressions.
         let popup_bg = crate::paint::color_math::lighten_to_white(theme_bg, 0.08);
         // Sidebar is 4% lighter than canvas (subtly distinct from popup bg).
-        let sidebar_bg = crate::paint::color_math::lighten_to_white(theme_bg, 0.04);
+        // v1.20.20 验收修③：Glass 模式下侧栏底改半透明派生（同色 alpha
+        // 0.55）——玻璃域上叠 55% 同色系面层，保住「侧栏与玻璃可区分」的
+        // 面层感同时让虚化透出；0.55 取「文字可读性 vs 玻璃质感」折中
+        // （Metal 路径仍 100% 不透明，逐字节不变）。
+        let settings_glass = self.glass_backdrop(crate::glass_overlay::GlassSurface::Settings)
+            == crate::glass_overlay::SurfaceBackdrop::Glass;
+        let sidebar_bg_alpha = if settings_glass { 0.55 } else { 1.0 };
+        let sidebar_bg_full = crate::paint::color_math::lighten_to_white(theme_bg, 0.04);
+        let sidebar_bg = [
+            sidebar_bg_full[0],
+            sidebar_bg_full[1],
+            sidebar_bg_full[2],
+            sidebar_bg_alpha,
+        ];
         let selection_bg = [
             accent[0] * 0.35 + theme_bg[0] * 0.65,
             accent[1] * 0.35 + theme_bg[1] * 0.65,

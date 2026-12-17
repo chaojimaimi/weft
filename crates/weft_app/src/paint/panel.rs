@@ -150,11 +150,17 @@ impl MetalRenderer {
             panel_cols,
         );
         // Input field background: slightly lighter than panel bg.
+        // v1.20.20 验收修③：Glass 模式下搜索框底改半透明派生（同色 alpha
+        // 0.55，与 settings 侧栏底同折中）——玻璃域上保住输入框面层感同时
+        // 让虚化透出；Metal 路径仍 100% 不透明（逐字节不变）。
+        let panel_glass = self.glass_backdrop(crate::glass_overlay::GlassSurface::PanelSearch)
+            == crate::glass_overlay::SurfaceBackdrop::Glass;
+        let field_bg_alpha = if panel_glass { 0.55 } else { 1.0 };
         let field_bg = [
             panel_bg[0] + (1.0 - panel_bg[0]) * 0.08,
             panel_bg[1] + (1.0 - panel_bg[1]) * 0.08,
             panel_bg[2] + (1.0 - panel_bg[2]) * 0.08,
-            1.0,
+            field_bg_alpha,
         ];
         push_quad(
             &mut vertices,

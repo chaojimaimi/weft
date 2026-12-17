@@ -8,6 +8,33 @@ use crate::paint::tab_bar::TabBarDrawState;
 use crate::renderer::draw_phases::{FrameDrawCore, FrameOverlays};
 use weft_core::vt::Terminal;
 
+/// v1.20.20 验收修④（2026-12-17 实机验收裁定）：本帧玻璃槽位开态。
+/// **prompt 槽恒 false**——底栏常驻输入带与浮层玻璃语义不合（prompt 不是
+/// 浮层，是常驻分区），玻璃域分配不再覆盖它；`GlassSurface::Prompt` 枚举
+/// 与槽位保留（glass_owner 纯函数不感知此裁定），因此分配器永不选中
+/// Prompt，prompt 背景切口（prompt.rs box bg 跳过）自然失效恢复 Metal。
+/// 其余槽位序 = `GlassSurface` 变体声明序（slot() 对齐）。
+fn glass_open_for_frame(
+    note_editor_open: bool,
+    palette_open: bool,
+    settings_open: bool,
+    find_open: bool,
+    context_menu_open: bool,
+    panel_open: bool,
+    completion_open: bool,
+) -> [bool; crate::glass_overlay::GLASS_SURFACE_COUNT] {
+    [
+        note_editor_open,
+        palette_open,
+        settings_open,
+        find_open,
+        context_menu_open,
+        panel_open,
+        completion_open,
+        false, // Prompt 槽（GlassSurface::Prompt.slot()）：验收裁定退出玻璃域（见上），恒 false。
+    ]
+}
+
 impl crate::renderer::MetalRenderer {
     /// v1.12.27b (P1-01): verbatim move of draw()'s overlay-stack segment
     /// (baseline :974-1109) — 实况层级序: status hint → paste toast →
@@ -53,8 +80,8 @@ impl crate::renderer::MetalRenderer {
         // CAMetalLayer），其余浮层/内容维持 base 流现状。分配器槽位序见
         // `glass_overlay::glass_owner`；PanelSearch 开态 = drawer 可见（与
         // input_router 的聚焦谓词刻意分叉：玻璃是视觉域分配，「侧栏可见即
-        // 玻璃」）；Completion = matches 非空；Prompt = editor 模式激活。
-        let glass_open: [bool; crate::glass_overlay::GLASS_SURFACE_COUNT] = [
+        // 玻璃」）；Completion = matches 非空。
+        let glass_open: [bool; crate::glass_overlay::GLASS_SURFACE_COUNT] = glass_open_for_frame(
             self.note_editor_state.is_some(),
             palette.is_some(),
             settings.is_some(),
@@ -62,8 +89,7 @@ impl crate::renderer::MetalRenderer {
             self.context_menu_target.is_some(),
             panel.is_some(),
             completions.is_some_and(|(matches, _, _)| !matches.is_empty()),
-            prompt.is_some(),
-        ];
+        );
         let glass_owner = if self.glass_active.get() {
             crate::glass_overlay::glass_owner(glass_open)
         } else {
@@ -326,9 +352,11 @@ impl crate::renderer::MetalRenderer {
         }
 
         // v1.20.20: 玻璃域 rect 发布 + sync（方案 §5.4）。rect 纯函数与
-        // builder 同源（§4 表）；玻璃域 = 外扩后 rect（expand_glass_rect）。
+        // builder 同源（§4 表）；玻璃域 = 外扩 + 修②内容区钳制后 rect
+        // （expand_glass_rect）。
         // sync 的 alpha = reveal（有动画浮层），与内容 scale_vertex_alpha
-        // 的 reveal 各管各的（方案 §2 sibling 决策——避免 reveal² 双重淡入）。
+        // 的 reveal 各管各的（方案 §2 sibling 决策——避免 reveal² 双重淡入）；
+        // is_dark 供修①外观跟随（DarkAqua/Aqua）。
         if let Some(surface) = glass_owner {
             let cw = self.cell_width() as f32;
             let ch = self.cell_height() as f32;
@@ -415,15 +443,27 @@ impl crate::renderer::MetalRenderer {
                 _ => 1.0,
             };
             if let Some(rect) = rect {
-                let expanded = crate::glass_overlay::expand_glass_rect(rect, surface.tier());
+                // 修②：内容区钳制域 = [0, vp_w] × [chrome_top, vp_h]（find
+                // 条外扩越顶取证）。玻璃域 Cell 存钳制后终值——drawableSize
+                // 与 translate 偏移自动同源。
+                let bounds: crate::layout::Rect = [
+                    0.0,
+                    draw_ctx.chrome_top,
+                    draw_ctx.viewport.0,
+                    draw_ctx.viewport.1,
+                ];
+                let expanded =
+                    crate::glass_overlay::expand_glass_rect(rect, surface.tier(), bounds);
                 self.glass_rect.set(Some(expanded));
                 if let Some(handles) = self.glass_handles.borrow_mut().as_mut() {
                     crate::glass_overlay::sync_glass(
                         handles,
                         surface,
                         rect,
+                        bounds,
                         self.scale,
                         f64::from(reveal),
+                        self.theme.is_dark(),
                     );
                 }
             } else {
@@ -550,5 +590,56 @@ impl crate::renderer::MetalRenderer {
             vp_mismatch,
             view_switched,
         );
+    }
+}
+
+#[cfg(test)]
+mod glass_open_guard_tests {
+    use super::*;
+    use crate::glass_overlay::{glass_owner, GlassSurface, GLASS_SURFACE_COUNT};
+
+    /// 修④守卫（2026-12-17 实机验收裁定）：prompt 槽在 draw 路径恒
+    /// false——即使唯一开态就是 prompt（玻璃域分配永不选中 Prompt）。
+    #[test]
+    fn prompt_slot_is_never_open_in_draw_path() {
+        let open = glass_open_for_frame(false, false, false, false, false, false, false);
+        assert_eq!(open.len(), GLASS_SURFACE_COUNT);
+        assert!(
+            !open[GlassSurface::Prompt.slot()],
+            "prompt slot must stay closed in the draw path"
+        );
+        assert_eq!(
+            glass_owner(open),
+            None,
+            "prompt-only frame must not own the glass group"
+        );
+    }
+
+    /// 全开帧：prompt 槽仍 false，其余七槽全开，最高优先级照常胜出。
+    #[test]
+    fn prompt_slot_stays_closed_even_when_everything_else_is_open() {
+        let open = glass_open_for_frame(true, true, true, true, true, true, true);
+        assert!(!open[GlassSurface::Prompt.slot()]);
+        assert_eq!(
+            open.iter().filter(|open_slot| **open_slot).count(),
+            GLASS_SURFACE_COUNT - 1,
+            "exactly the prompt slot stays closed"
+        );
+        assert_eq!(glass_owner(open), Some(GlassSurface::NoteEditor));
+    }
+
+    /// 槽位对齐：七个实参槽与 GlassSurface::slot() 一一对应（变体重排会
+    /// 在此暴露，而不是静默改写玻璃分配语义）。
+    #[test]
+    fn slot_mapping_matches_surface_order() {
+        let open = glass_open_for_frame(true, false, true, false, true, false, true);
+        assert!(open[GlassSurface::NoteEditor.slot()]);
+        assert!(!open[GlassSurface::Palette.slot()]);
+        assert!(open[GlassSurface::Settings.slot()]);
+        assert!(!open[GlassSurface::Find.slot()]);
+        assert!(open[GlassSurface::ContextMenu.slot()]);
+        assert!(!open[GlassSurface::PanelSearch.slot()]);
+        assert!(open[GlassSurface::Completion.slot()]);
+        assert!(!open[GlassSurface::Prompt.slot()]);
     }
 }

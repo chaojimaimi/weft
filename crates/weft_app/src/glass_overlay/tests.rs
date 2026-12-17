@@ -39,6 +39,10 @@ fn glass_owner_each_slot_alone_resolves_itself() {
         GlassSurface::ContextMenu,
         GlassSurface::PanelSearch,
         GlassSurface::Completion,
+        // Prompt 槽：玻璃分配器纯函数仍可解析它（枚举/槽位保留，测试矩阵
+        // 不大改），但 draw 路径自 2026-12-17 实机验收裁定起恒不开放该槽
+        // （见 draw_overlays::glass_open_for_frame 的守卫测试）——prompt
+        // 底栏常驻输入带退出玻璃域。
         GlassSurface::Prompt,
     ];
     for surface in surfaces {
@@ -167,15 +171,17 @@ fn glass_frame_applies_popup_margin_on_every_side() {
 
 #[test]
 fn expand_glass_rect_popup_vs_edge_tiers() {
+    // 内容区钳制域（修②）：[0, vp_w] × [chrome_top, vp_h]。
+    let bounds: Rect = [0.0, 36.0, 840.0, 600.0];
     let rect: Rect = [100.0, 100.0, 300.0, 300.0];
-    // popup 六层：四边各外扩 32 物理 px。
+    // popup 六层：四边各外扩 32 物理 px（未触钳制边界 → 纯外扩）。
     assert_eq!(
-        expand_glass_rect(rect, GlassTier::Popup),
+        expand_glass_rect(rect, GlassTier::Popup, bounds),
         [100.0 - 32.0, 100.0 - 32.0, 300.0 + 32.0, 300.0 + 32.0]
     );
     // 贴边二层（panel 左缘全高 / prompt 底部）：不外扩——玻璃越出窗口边
-    // / 贴边圆角外溢都必须避免。
-    assert_eq!(expand_glass_rect(rect, GlassTier::Edge), rect);
+    // / 贴边圆角外溢都必须避免；钳制对外扩恒 0 的它是恒等。
+    assert_eq!(expand_glass_rect(rect, GlassTier::Edge, bounds), rect);
     // 分档归属：panel/prompt = Edge，其余 = Popup。
     assert_eq!(GlassSurface::PanelSearch.tier(), GlassTier::Edge);
     assert_eq!(GlassSurface::Prompt.tier(), GlassTier::Edge);
@@ -196,6 +202,36 @@ fn expand_glass_rect_popup_vs_edge_tiers() {
 }
 
 #[test]
+fn expand_glass_rect_clamps_expansion_above_content_top() {
+    // 修②用例「外扩越顶被钳」：取证场景——find 条锚点 ctx.top()+10，外扩
+    // 32 会越内容区顶 22px 把玻璃推上 tab 条。rect y0=46（top=36+10），
+    // 外扩后 y0=14 < chrome_top=36 → 钳到 36；y1 未越底不动。
+    let bounds: Rect = [0.0, 36.0, 840.0, 600.0];
+    let rect: Rect = [400.0, 46.0, 800.0, 92.0];
+    assert_eq!(
+        expand_glass_rect(rect, GlassTier::Popup, bounds),
+        [400.0 - 32.0, 36.0, 800.0 + 32.0, 92.0 + 32.0]
+    );
+    // x 方向同理受钳：左缘外扩越过窗口左缘（x0<0）钳到 0。
+    let left_hugging: Rect = [10.0, 100.0, 300.0, 300.0];
+    assert_eq!(
+        expand_glass_rect(left_hugging, GlassTier::Popup, bounds)[0],
+        0.0
+    );
+}
+
+#[test]
+fn expand_glass_rect_clamp_is_identity_when_within_bounds() {
+    // 修②用例「未越界不变」：外扩结果完全在内容区内 → 与无钳制逐值相等。
+    let bounds: Rect = [0.0, 36.0, 840.0, 600.0];
+    let rect: Rect = [100.0, 100.0, 300.0, 300.0];
+    assert_eq!(
+        expand_glass_rect(rect, GlassTier::Popup, bounds),
+        [68.0, 68.0, 332.0, 332.0]
+    );
+}
+
+#[test]
 fn tier_radius_popup_twelve_edge_zero() {
     // D1（主代理亲审修正，方案 §5.1 分档圆角）：popup 12pt / edge 0——
     // sync_glass 的 tier 分支据此两层重设 cornerRadius；半径映射是纯值，
@@ -203,6 +239,16 @@ fn tier_radius_popup_twelve_edge_zero() {
     assert_eq!(tier_radius_pt(GlassTier::Popup), POPUP_GLASS_RADIUS_PT);
     assert_eq!(tier_radius_pt(GlassTier::Popup), 12.0);
     assert_eq!(tier_radius_pt(GlassTier::Edge), 0.0);
+}
+
+#[test]
+fn appearance_name_follows_theme_darkness() {
+    // 修①（2026-12-17 实机验收）：外观名纯映射——暗主题 DarkAqua、浅主题
+    // Aqua；字符串与 AppKit 常量字面量一致（apply_appearance 的 typed
+    // static 分支以此为锚，防两处漂移）。ObjC setAppearance 写入靠 GUI
+    // 验收兜底。
+    assert_eq!(appearance_name_str(true), "NSAppearanceNameDarkAqua");
+    assert_eq!(appearance_name_str(false), "NSAppearanceNameAqua");
 }
 
 // ── 测试 7：translate_to_surface_local 往返 ────────────────────────────
