@@ -21,7 +21,8 @@ impl MetalRenderer {
     }
 
     /// F5: Render a standard label/value row with selection highlight,
-    /// triangles on the selected row, and an optional inline field error.
+    /// right-edge stepper triangles on adjustable rows, and an optional
+    /// inline field error.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push_settings_row(
         &self,
@@ -33,6 +34,19 @@ impl MetalRenderer {
         // v1.13.17 S2: mouse-hovered row (pre-resolved via
         // `settings_row_hovered`; selection wins when both land on the row).
         is_hovered: bool,
+        // v1.20.21: the row's control kind — Number/Enum/Bool rows carry the
+        // right-edge ◀▶ stepper affordance (visible on hover, constant when
+        // selected) and feed `content_row_subzones`; ReadOnly/Action/Pick
+        // rows never draw triangles (the old selected-row value-side
+        // triangles misled on ReadOnly rows).
+        row_kind: crate::settings_validation::ControlKind,
+        // v1.20.21: the panel mode — the ValueZone hit rect is edge-carved in
+        // wide mode and edge-inclusive on the narrow board, so the paint side
+        // needs the SAME flag the scene used at registration.
+        is_narrow: bool,
+        // v1.20.21: hovered SUB-zone (stepper/value) — stacked OVER the row
+        // highlight, which stays lit under it (review P3).
+        hovered_sub: Option<crate::settings_component::SettingsTarget>,
         content_x0: f32,
         content_x1: f32,
         value_x: f32,
@@ -69,38 +83,94 @@ impl MetalRenderer {
                 self.settings_hover_bg(),
             );
         }
+        // v1.20.21 (rust-reviewer M-1): the paint side REUSES the hit-test
+        // geometry product `content_row_subzones` — the hover overlay rects
+        // and the triangle anchors are the registered hit rects themselves,
+        // so paint and hit-testing cannot drift (the old inline re-derivation
+        // drew the wide-mode ValueZone overlay 2 cells wider than its hit
+        // rect while the comment claimed "the SAME rects").
+        let subzones = crate::settings_component::content_row_subzones(
+            [content_x0, row_y, content_x1, row_y + ch],
+            row_kind,
+            is_narrow,
+            cw,
+        );
+        let sub_rect = match (hovered_sub, subzones) {
+            (Some(crate::settings_component::SettingsTarget::ContentStepperDown(_)), Some(sub)) => {
+                Some(sub.stepper_dn)
+            }
+            (Some(crate::settings_component::SettingsTarget::ContentStepperUp(_)), Some(sub)) => {
+                Some(sub.stepper_up)
+            }
+            (Some(crate::settings_component::SettingsTarget::ContentValueZone(_)), Some(sub)) => {
+                Some(sub.value_zone)
+            }
+            _ => None,
+        };
+        if let Some(rect) = sub_rect {
+            push_quad(verts, rect, bg_uv, [0.0; 4], self.settings_hover_bg());
+        }
         let label_color = if is_sel { fg } else { label_c };
         self.push_text(verts, content_x0, row_y, label, label_color, content_cols);
         let value_color = if is_sel { accent } else { fg };
-        self.push_text(verts, value_x, row_y, value, value_color, content_cols);
-        // Triangles on the selected row.
-        if is_sel {
-            let tri_h = ch * 0.14;
-            let tri_w = ch * 0.10;
-            let tri_cy = row_y + ch * 0.5;
-            let val_text_w = cw * Self::text_col_width(value) as f32;
-            let tri_lx = value_x - cw * 0.6;
-            let tri_rx = value_x + val_text_w + cw * 0.6;
-            push_filled_triangle(
-                verts,
-                tri_lx,
-                tri_cy,
-                tri_lx + tri_w,
-                tri_cy - tri_h,
-                tri_lx + tri_w,
-                tri_cy + tri_h,
-                accent,
-            );
-            push_filled_triangle(
-                verts,
-                tri_rx,
-                tri_cy,
-                tri_rx - tri_w,
-                tri_cy - tri_h,
-                tri_rx - tri_w,
-                tri_cy + tri_h,
-                accent,
-            );
+        // v1.20.21: the value budget shrinks by the reserved stepper-zone
+        // columns so long values truncate (push_text's column budget) before
+        // touching the right-edge zone — zero overlap by construction.
+        let value_budget = if row_kind.is_adjustable() {
+            content_cols.saturating_sub(crate::settings_component::STEPPER_ZONE_COLS as usize)
+        } else {
+            content_cols
+        };
+        self.push_text(verts, value_x, row_y, value, value_color, value_budget);
+        // v1.20.21: stepper triangles at the ROW RIGHT EDGE (moved from the
+        // selected row's value sides), anchored on the subzones' stepper
+        // rects — the drawn halves ARE the hit halves. Adjustable rows show
+        // them while hovered; the selected adjustable row shows them
+        // constantly.
+        let steppers_visible = row_kind.is_adjustable() && (is_sel || is_hovered);
+        if steppers_visible {
+            // For adjustable kinds `content_row_subzones` is Some (only a
+            // zero-width row yields None — nothing to anchor on there, and
+            // the error-text tail below still runs).
+            if let Some(sub) = subzones {
+                let tri_h = ch * 0.14;
+                let tri_w = ch * 0.10;
+                let tri_cy = row_y + ch * 0.5;
+                let dn_center = (sub.stepper_dn[0] + sub.stepper_dn[2]) * 0.5;
+                let up_center = (sub.stepper_up[0] + sub.stepper_up[2]) * 0.5;
+                let dn_apex = dn_center - tri_w * 0.5;
+                let up_apex = up_center + tri_w * 0.5;
+                push_filled_triangle(
+                    verts,
+                    dn_apex,
+                    tri_cy,
+                    dn_apex + tri_w,
+                    tri_cy - tri_h,
+                    dn_apex + tri_w,
+                    tri_cy + tri_h,
+                    accent,
+                );
+                push_filled_triangle(
+                    verts,
+                    dn_apex,
+                    tri_cy,
+                    dn_apex + tri_w,
+                    tri_cy - tri_h,
+                    dn_apex + tri_w,
+                    tri_cy + tri_h,
+                    accent,
+                );
+                push_filled_triangle(
+                    verts,
+                    up_apex,
+                    tri_cy,
+                    up_apex - tri_w,
+                    tri_cy - tri_h,
+                    up_apex - tri_w,
+                    tri_cy + tri_h,
+                    accent,
+                );
+            }
         }
         // Inline field error (red text after the value/triangles).
         if let Some(err) = error_msg {

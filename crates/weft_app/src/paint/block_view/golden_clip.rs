@@ -37,6 +37,7 @@ fn s5_model<'a>(
         block_action_hovered: None,
         spinner_phase: -1.0,
         find_block_highlight: None,
+        find_block_all: None,
         palette,
         cache_namespace: 5,
         block_diagnose_state: diagnose_state,

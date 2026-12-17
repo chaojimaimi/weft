@@ -376,6 +376,7 @@ impl App {
                     .find_state
                     .as_ref()
                     .and_then(|find| find.block_highlight),
+                find_block_all: renderer.find_state.as_ref().map(|find| &find.block_all),
                 palette: terminal.palette(),
                 cache_namespace: tab.pane_session_id,
                 block_diagnose_state: &self.block_diagnose_state,

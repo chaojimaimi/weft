@@ -34,6 +34,11 @@ pub(crate) struct BlockViewPaintModel<'a> {
     pub(crate) spinner_phase: f32,
     /// Active-pane find highlight. Background panes always pass `None`.
     pub(crate) find_block_highlight: Option<(u64, usize, bool, usize, usize)>,
+    /// v1.20.21: all-match buckets (block_id → [(line, is_command, col, len)])
+    /// borrowed from the frame's `FindDrawState`. Background panes always
+    /// pass `None` (same contract as `find_block_highlight`).
+    pub(crate) find_block_all:
+        Option<&'a crate::paint::overlays::find_draw_state::BlockMatchBuckets>,
     pub(crate) palette: &'a [Color; 256],
     /// v1.4.1: pane-scoped namespace for the styled-line vertex cache.
     /// Uses `Pane::pane_session_id` (global, monotonic) so entries from a

@@ -7,6 +7,10 @@ use crate::renderer::MetalRenderer;
 // file-budget split, pure code motion; `impl MetalRenderer` cross-file
 // blocks per the vt/modes.rs precedent).
 mod find;
+// v1.20.21 (P1-5): the per-frame FindDrawState assembly moved here from
+// redraw_controller.rs (ceiling zero-headroom split) together with the
+// all-match visible-set / block-bucket helpers.
+pub(crate) mod find_draw_state;
 mod note;
 
 /// v1.20.3 WP4: single source for the F7 context-menu labels — the draw
@@ -47,6 +51,11 @@ pub struct FindDrawState {
     /// no match is selected or in block view. The renderer highlights this
     /// rectangle.
     pub highlight: Option<(usize, usize, usize)>,
+    /// v1.20.21: EVERY visible grid match, already converted to viewport
+    /// rows `(row, col, len)` by `visible_find_match_rows` (the assembly's
+    /// single clipping mechanism). Drawn at the low-intensity all-match
+    /// alpha before the current match's 0.50 highlight; empty in block view.
+    pub all_highlights: Vec<(usize, usize, usize)>,
     /// F2 P1-1: Terminal cursor `(row, col)` so the highlight can leave a gap
     /// over the cursor cell, keeping the cursor visible underneath. `None`
     /// when the cursor position is unknown or shouldn't be excluded.
@@ -59,6 +68,11 @@ pub struct FindDrawState {
     /// to highlight the match in block view. `None` in grid view or when no
     /// match is selected.
     pub block_highlight: Option<(u64, usize, bool, usize, usize)>,
+    /// v1.20.21: ALL block matches bucketed by `block_id` →
+    /// `[(line, is_command, col, len)]`. The per-row painters do one HashMap
+    /// lookup per row instead of scanning the whole match list. Empty in
+    /// grid view.
+    pub block_all: crate::paint::overlays::find_draw_state::BlockMatchBuckets,
     /// Non-navigable matches found in block content (block view only). When
     /// `total == 0` and this is > 0, the status shows "N matches in blocks"
     /// so the user knows the search did find things (just not navigable).
@@ -423,6 +437,71 @@ mod tests {
             state.surface_state(),
             CommandSurfaceState::Error("invalid pattern".into())
         );
+    }
+
+    /// v1.20.21: the all-match pass (alpha 0.20) must precede the
+    /// current-match pass (alpha 0.50) in the vertex stream — source-over
+    /// stacking yields the 0.60 effective alpha on the overlapping cell
+    /// only in that order.
+    #[test]
+    fn find_vertices_draw_all_matches_before_current() {
+        if metal::Device::system_default().is_none() {
+            eprintln!("skipping find vertex order test: no Metal device available");
+            return;
+        }
+        let renderer = crate::renderer::MetalRenderer::new_headless_paint(
+            weft_core::config::Theme::weft_warm(),
+        );
+        let state = FindDrawState {
+            all_highlights: vec![(0, 0, 3)],
+            highlight: Some((0, 4, 2)),
+            ..Default::default()
+        };
+        let verts = renderer.build_find_vertices(&state);
+        // Vertex layout (push_quad): x, y, u, v, fg[4], bg[4] — the
+        // highlight color (alpha last) rides the bg slot.
+        let alphas: Vec<f32> = verts
+            .chunks(12)
+            .filter(|v| v.len() == 12)
+            .map(|v| v[11])
+            .collect();
+        let first_all = alphas
+            .iter()
+            .position(|a| (*a - 0.20).abs() < 1e-6)
+            .expect("all-match 0.20 quads drawn");
+        let first_current = alphas
+            .iter()
+            .position(|a| (*a - 0.50).abs() < 1e-6)
+            .expect("current-match 0.50 quads drawn");
+        assert!(
+            first_all < first_current,
+            "all-match quads must be emitted before the current-match quads"
+        );
+    }
+
+    /// v1.20.21: an empty `all_highlights` set stays vertex-free — one
+    /// extra visible match adds EXACTLY one quad (6 vertices × 12 floats)
+    /// so golden fixtures with `all_highlights: []` stay byte-identical.
+    #[test]
+    fn find_vertices_emit_exactly_one_quad_per_visible_match() {
+        if metal::Device::system_default().is_none() {
+            eprintln!("skipping find vertex absence test: no Metal device available");
+            return;
+        }
+        let renderer = crate::renderer::MetalRenderer::new_headless_paint(
+            weft_core::config::Theme::weft_warm(),
+        );
+        let base = FindDrawState {
+            highlight: Some((0, 4, 2)),
+            ..Default::default()
+        };
+        let with_all = FindDrawState {
+            all_highlights: vec![(0, 0, 3)],
+            ..base.clone()
+        };
+        let base_len = renderer.build_find_vertices(&base).len();
+        let all_len = renderer.build_find_vertices(&with_all).len();
+        assert_eq!(all_len - base_len, 72, "one visible match = one quad");
     }
 
     #[test]

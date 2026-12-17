@@ -70,6 +70,14 @@ impl MetalRenderer {
                     crate::settings_component::SettingsTarget::ContentRow(i),
                     is_sel,
                 ),
+                // v1.20.21: rows 0-3 Number steps, row 4 the recovery cycle.
+                crate::settings_validation::row_control_kind(
+                    crate::overlay::SettingsTab::Terminal,
+                    i,
+                    0,
+                ),
+                s.is_narrow,
+                crate::settings_component::settings_row_hovered_sub(s.hovered, i),
                 content_x0,
                 content_x1,
                 value_x,
@@ -160,6 +168,14 @@ impl MetalRenderer {
                     crate::settings_component::SettingsTarget::ContentRow(i),
                     is_sel,
                 ),
+                // v1.20.21: all four Blocks rows are Number steps.
+                crate::settings_validation::row_control_kind(
+                    crate::overlay::SettingsTab::Blocks,
+                    i,
+                    0,
+                ),
+                s.is_narrow,
+                crate::settings_component::settings_row_hovered_sub(s.hovered, i),
                 content_x0,
                 content_x1,
                 value_x,

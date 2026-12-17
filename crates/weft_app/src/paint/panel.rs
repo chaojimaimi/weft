@@ -21,6 +21,10 @@ pub struct PanelDrawParams<'a> {
     pub width_px: f32,
     /// Live search filter (matches command or output, case-insensitive).
     pub query: &'a str,
+    /// v1.20.21: in-word caret — BYTE offset into `query` (the
+    /// `panel_query` module's model). Drives the edge-follow truncation
+    /// window and the caret/preedit x (prefix-derived).
+    pub query_cursor: usize,
     /// v1.13.18 P3: LIST-space index of the selected row within the
     /// newest-first filtered list (0 = newest; the paint loop maps it to
     /// viewport row `scroll_offset + i`). Only `hovered_row` below is
@@ -259,8 +263,11 @@ impl MetalRenderer {
         // caret x and the preedit budget from the SHOWN width.
         let preedit_cells = MetalRenderer::text_col_width(p.panel_ime_preedit);
         let query_budget = text_cols.saturating_sub(1).saturating_sub(preedit_cells);
-        let (query_display, query_cols) = panel_query_display(p.query, query_budget);
-        let mut cursor_x = text_x + query_cols as f32 * cw;
+        // v1.20.21: edge-follow truncation + caret column (prefix-derived —
+        // the caret x follows the in-word caret, not the shown tail end).
+        let (query_display, caret_cols) =
+            panel_query_display(p.query, p.query_cursor, query_budget);
+        let mut cursor_x = text_x + caret_cols as f32 * cw;
         if p.query.is_empty() && p.panel_ime_preedit.is_empty() {
             // v1.12.26 (P1-03): the placeholder only yields to query OR live
             // composition — an active preedit draws in its place, never
@@ -277,7 +284,7 @@ impl MetalRenderer {
         // column budget, and the caret below rides the SHOWN width.
         let accent = color_to_normalized(self.theme.accent);
         if !p.panel_ime_preedit.is_empty() {
-            let preedit_max = text_cols.saturating_sub(query_cols);
+            let preedit_max = text_cols.saturating_sub(caret_cols);
             if preedit_max > 0 {
                 let shown = preedit_cells.min(preedit_max) as f32;
                 self.push_text(
@@ -564,77 +571,194 @@ impl MetalRenderer {
     }
 }
 
-/// v1.12.27a (P1-06②): the panel search field's shown query text and its
-/// displayed column width. The caret sits at the END of the query, so an
-/// over-long query keeps the tail under a "…" prefix (the find overlay's
-/// `query_display` precedent, paint/overlays.rs). The returned width drives
-/// the caret x and the IME preedit budget so both stay inside the field's
-/// right edge — the old full-width caret math escaped the field for long
-/// queries.
-fn panel_query_display(query: &str, budget_cols: usize) -> (String, usize) {
+/// v1.12.27a (P1-06②): the panel search field's shown query text and the
+/// CARET column within it. v1.20.21: the caret is in-word (a byte offset),
+/// so the truncation window follows the caret with EDGE-FOLLOW semantics —
+/// the shown window only shifts when the caret crosses its edge (review
+/// P2-4: no per-move recenter jitter):
+///
+/// - everything fits → whole query, caret at its prefix width;
+/// - caret inside the tail window (or at/past its left edge) → the tail
+///   window under a "…" prefix; the window does NOT move while the caret
+///   slides inside it (窗口内移动零平移);
+/// - caret scrolled LEFT of the tail window → a window ENDING at the caret
+///   (越左缘平移一格 — it shifts one grapheme per ← step back into view).
+///
+/// Clustering + widths come from the same grapheme segmentation the
+/// `panel_query` edit model snaps to, so the caret can never point into a
+/// truncated-away cluster.
+fn panel_query_display(query: &str, cursor: usize, budget_cols: usize) -> (String, usize) {
+    use unicode_segmentation::UnicodeSegmentation;
+    let cursor = crate::panel_query::snap_grapheme_boundary(query, cursor);
     let full_w = MetalRenderer::text_col_width(query);
     if full_w <= budget_cols {
-        return (query.to_string(), full_w);
+        // Everything fits — the caret rides its prefix width.
+        let prefix_w = MetalRenderer::text_col_width(&query[..cursor]);
+        return (query.to_string(), prefix_w);
     }
-    use unicode_segmentation::UnicodeSegmentation;
-    let mut kept: Vec<&str> = Vec::new();
-    let mut w = MetalRenderer::text_col_width("…");
-    for grapheme in query.graphemes(true).rev() {
-        let width = MetalRenderer::text_col_width(grapheme);
-        if w + width > budget_cols {
-            break;
+    let ellipsis_w = MetalRenderer::text_col_width("…");
+    if budget_cols < ellipsis_w {
+        // Degenerate budget: even the ellipsis does not fit.
+        return (String::new(), 0);
+    }
+    // Grapheme starts with the column width BEFORE each span, plus the
+    // tail boundary: (start_byte, prefix_width).
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut offset = 0usize;
+    let mut width_so_far = 0usize;
+    for grapheme in query.graphemes(true) {
+        spans.push((offset, width_so_far));
+        width_so_far += MetalRenderer::text_col_width(grapheme);
+        offset += grapheme.len();
+    }
+    spans.push((offset, width_so_far));
+    let prefix_w = MetalRenderer::text_col_width(&query[..cursor]);
+    // Tail window: the FIRST (leftmost) grapheme start whose
+    // ellipsis-prefixed remainder fits the budget — i.e. the WIDEST tail
+    // (the spans list ends with the tail boundary, so "nothing fits"
+    // degrades to the bare "…" exactly like the pre-v1.20.21 loop).
+    let tail_start = spans
+        .iter()
+        .find(|(_, before)| ellipsis_w + (full_w - before) <= budget_cols)
+        .map(|(start, _)| *start)
+        .unwrap_or(offset);
+    let tail_prefix_w = spans
+        .iter()
+        .find(|(start, _)| *start == tail_start)
+        .map(|(_, before)| *before)
+        .unwrap_or(0);
+    if prefix_w >= tail_prefix_w {
+        // Caret inside (or at the left edge of) the tail window — show it
+        // unchanged; only the caret column follows the caret.
+        let caret_col = ellipsis_w + (prefix_w - tail_prefix_w);
+        (format!("…{}", &query[tail_start..]), caret_col)
+    } else {
+        // Caret scrolled left of the tail window — the window STARTS at
+        // the caret (pinned right after the "…"): the widest run of
+        // graphemes to the caret's right that fits. Each ←/→ step slides
+        // the window exactly one grapheme (越左/越右缘平移一格); the tail
+        // window above never moves while the caret is inside it, and the
+        // caret column here is constant (just after the ellipsis).
+        let mut end = cursor;
+        for (start, before) in &spans {
+            if *start <= cursor {
+                continue;
+            }
+            if ellipsis_w + (before - prefix_w) <= budget_cols {
+                end = *start;
+            } else {
+                break;
+            }
         }
-        kept.push(grapheme);
-        w += width;
+        (format!("…{}", &query[cursor..end]), ellipsis_w)
     }
-    kept.reverse();
-    let mut s = String::from("…");
-    for grapheme in kept {
-        s.push_str(grapheme);
-    }
-    (s, w)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // v1.12.27a (P1-06②): the caret x is `text_x + shown_cols * cw`, so the
-    // shown width saturating (never exceeding) the call-site budget — which
-    // already reserves the caret col out of `text_cols` — is exactly the
-    // "caret stays inside the field's right edge" contract.
+    // v1.12.27a (P1-06②) + v1.20.21: the returned column is the CARET
+    // column — `cursor_x = text_x + caret_col * cw` stays inside the field
+    // because the call-site budget already reserves the caret col out of
+    // `text_cols`, and every branch's caret col is <= that budget.
     #[test]
-    fn overlong_query_shown_width_stays_within_budget() {
+    fn overlong_query_tail_caret_stays_within_budget() {
         let budget = 19; // text_cols 20 minus the reserved caret col
         let ascii = "a".repeat(60);
-        let (shown, cols) = panel_query_display(&ascii, budget);
-        assert_eq!(cols, budget, "tail truncation saturates the budget");
+        let tail = ascii.len();
+        let (shown, caret) = panel_query_display(&ascii, tail, budget);
+        assert_eq!(caret, budget, "tail truncation saturates the budget");
         assert!(shown.starts_with('…'));
-        assert_eq!(MetalRenderer::text_col_width(&shown), cols);
+        assert_eq!(MetalRenderer::text_col_width(&shown), caret);
 
         let cjk = "中".repeat(40);
-        let (shown, cols) = panel_query_display(&cjk, budget);
-        assert!(cols <= budget, "CJK query never exceeds the budget");
+        let (shown, caret) = panel_query_display(&cjk, cjk.len(), budget);
+        assert!(caret <= budget, "CJK query never exceeds the budget");
         assert!(shown.starts_with('…'));
-        assert_eq!(MetalRenderer::text_col_width(&shown), cols);
+        assert_eq!(MetalRenderer::text_col_width(&shown), caret);
     }
 
-    // Short queries pass through verbatim — the common path is unchanged.
+    // Short queries pass through verbatim — the common path is unchanged
+    // (a tail caret rides the full width).
     #[test]
     fn short_query_passes_through_verbatim() {
-        let (shown, cols) = panel_query_display("vim", 19);
+        let (shown, caret) = panel_query_display("vim", 3, 19);
         assert_eq!(shown, "vim");
-        assert_eq!(cols, 3);
+        assert_eq!(caret, 3);
     }
 
     // A tail grapheme that cannot fit is dropped whole, never overpainted.
     #[test]
     fn wide_tail_grapheme_that_does_not_fit_is_dropped() {
-        let (shown, cols) = panel_query_display("ab中", 3);
+        // NOTE: "中" is 3 bytes, so the tail caret is byte 5 (a caret at
+        // byte 4 would sit INSIDE the cluster and snap back to byte 2 —
+        // exactly the `panel_query` model's contract).
+        let (shown, caret) = panel_query_display("ab中", 5, 3);
         assert_eq!(shown, "…中");
-        assert_eq!(cols, 3);
-        let (shown, cols) = panel_query_display("中", 1);
+        assert_eq!(caret, 3);
+        let (shown, caret) = panel_query_display("中", 3, 1);
         assert_eq!(shown, "…");
-        assert_eq!(cols, 1);
+        assert_eq!(caret, 1);
+    }
+
+    // ── v1.20.21: edge-follow geometry truth table ─────────────────────
+    // 窗口内移动零平移: two carets both inside the tail window see the
+    // IDENTICAL shown text — only the caret column differs. No recenter.
+    #[test]
+    fn moving_inside_the_tail_window_never_shifts_the_window() {
+        let query = "x".repeat(40); // 40 cols, budget 20 → tail window "…" + last ~19
+        let budget = 20;
+        let head_of_tail = query.len() - 19;
+        let (shown_a, caret_a) = panel_query_display(&query, head_of_tail, budget);
+        let (shown_b, caret_b) = panel_query_display(&query, head_of_tail + 5, budget);
+        assert_eq!(
+            shown_a, shown_b,
+            "window frozen while the caret slides inside"
+        );
+        assert_eq!(caret_b - caret_a, 5, "only the caret column advances");
+    }
+
+    // 越右缘平移一格: in the caret-anchored (left-shifted) regime the shown
+    // window grows by exactly one grapheme per → step once saturated.
+    #[test]
+    fn crossing_the_right_edge_shifts_one_grapheme() {
+        let query = "abcdefghij"; // 10 one-col chars
+        let budget = 5; // "…" + 4 chars per window
+                        // Caret at the head: branch 2 (caret-anchored window ending at 0 →
+                        // bare "…"), then each → step widens the window by one char until
+                        // the budget saturates.
+        let (shown0, _) = panel_query_display(query, 0, budget);
+        assert_eq!(shown0, "…abcd", "widest run from the caret that fits");
+        // Each → step slides the window one char (start follows the caret).
+        let (shown1, caret1) = panel_query_display(query, 1, budget);
+        assert_eq!(shown1, "…bcde", "one-grapheme slide per step");
+        assert_eq!(caret1, 1, "caret pinned after the ellipsis");
+        let (shown3, _) = panel_query_display(query, 3, budget);
+        assert_eq!(shown3, "…defg");
+    }
+
+    // 越左缘平移一格: stepping ← off the tail window's left edge moves the
+    // window one grapheme left (the window now ENDS at the caret).
+    #[test]
+    fn crossing_the_left_edge_shifts_one_grapheme() {
+        let query = "abcdefghij";
+        let budget = 5;
+        // Tail window (caret at tail): "…" + "fghij" (5 cols), tail starts
+        // at byte 5. The caret at the tail-window edge (byte 5) is INSIDE
+        // (prefix 5 >= tail prefix 5).
+        // Tail window at budget 5 = "…" + 4 chars: "…ghij", tail starts at
+        // byte 6; the caret AT byte 6 rides just after the ellipsis.
+        let (shown_edge, caret_edge) = panel_query_display(query, 6, budget);
+        assert_eq!(shown_edge, "…ghij");
+        assert_eq!(caret_edge, 1, "caret rides just after the ellipsis");
+        // One more ←: the window STARTS at the caret — one char slides in
+        // from the left ("f"), one leaves at the right ("j").
+        let (shown_left, caret_left) = panel_query_display(query, 5, budget);
+        assert_eq!(shown_left, "…fghi");
+        assert_eq!(caret_left, 1, "caret stays pinned after the ellipsis");
+        // …and continuing ← keeps the one-grapheme-per-step follow.
+        let (shown_left3, _) = panel_query_display(query, 2, budget);
+        assert_eq!(shown_left3, "…cdef");
     }
 }

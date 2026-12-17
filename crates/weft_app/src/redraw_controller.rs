@@ -402,6 +402,7 @@ impl App {
                             panel_width: renderer.sidebar_width(),
                             panel_open: self.panel.open,
                             panel_query: &self.panel.query,
+                            panel_query_cursor: self.panel.query_cursor,
                             panel_ime_preedit: &self.panel.ime_preedit,
                             panel_selection: self.panel.selection,
                             panel_hovered_row: self.panel.hovered_row,
@@ -477,8 +478,6 @@ impl App {
                     // The total includes block-view matches so the count
                     // reflects what the user actually sees (block content
                     // isn't in the grid).
-                    // Compute find state values BEFORE the mutable borrow
-                    // on `renderer` (renderer.find_state = ...).
                     // F2 P1-1: pre-compute cursor visibility so the Find highlight can
                     // leave a gap over the cursor cell. `has_selection` / `blink_on`
                     // are needed here AND again below for `renderer.draw()`, so we
@@ -487,76 +486,17 @@ impl App {
                         || pane.selection_handler.block_view_selection.is_some()
                         || pane.selection_handler.selection.is_some();
                     let blink_on = self.window_runtime.cursor_blink_on && !has_selection;
-                    let find_state = if self.find.open {
-                        let grid_total = self.find.matches.len();
-                        let block_total = self.find.block_matches.len();
-                        let block_view = terminal.show_block_view();
-                        let (total, current) = if block_view {
-                            (block_total, self.find.block_index + 1)
-                        } else {
-                            (
-                                grid_total,
-                                if grid_total == 0 {
-                                    0
-                                } else {
-                                    self.find.index + 1
-                                },
-                            )
-                        };
-                        let truncated = self.find.truncated || self.find.block_truncated;
-                        let highlight = if !block_view {
-                            let grid = terminal.grid();
-                            let sb_len = grid.scrollback_len();
-                            let offset = grid.scroll_offset().min(sb_len);
-                            let unified_base = sb_len - offset;
-                            self.find
-                                .matches
-                                .get(self.find.index)
-                                .map(|m| (m.row.saturating_sub(unified_base), m.col, m.len))
-                        } else {
-                            None
-                        };
-                        let block_highlight = if block_view {
-                            self.find
-                                .block_matches
-                                .get(self.find.block_index)
-                                .map(|m| (m.block_id.0, m.line, m.is_command, m.col, m.len))
-                        } else {
-                            None
-                        };
-                        // F2 P1-1: terminal cursor (row, col) + visibility so the
-                        // Find highlight can leave a gap over the cursor cell.
-                        let grid = terminal.grid();
-                        let cursor_pos = Some((grid.cursor.row, grid.cursor.col));
-                        let prompt_visible =
-                            terminal.effective_input_mode() == weft_core::input::InputMode::Editor;
-                        let show_cursor = crate::terminal_geometry::grid_cursor_visible(
-                            terminal.cursor_style,
-                            terminal.cursor_visible,
-                            blink_on,
-                            prompt_visible,
-                        );
-                        Some(FindDrawState {
-                            query: self.find.query.clone(),
-                            ime_preedit: self.find.ime_preedit.clone(),
-                            current,
-                            total,
-                            truncated,
-                            highlight,
-                            cursor_pos,
-                            show_cursor,
-                            block_highlight,
-                            block_matches: if block_view { 0 } else { block_total },
-                            regex_mode: self.find.regex_mode,
-                            case_sensitive: self.find.case_sensitive,
-                            regex_error: self.find.regex_error.clone(),
-                            worker_busy: self.find.worker_busy,
-                            // v1.14.0 (T1): this frame's reveal factor.
-                            reveal: self.find.reveal.value(frame_now),
-                        })
-                    } else {
-                        None
-                    };
+                    // v1.20.21 (P1-5): the FindDrawState assembly (原 :490-559
+                    // 逐字平移) lives in
+                    // paint/overlays/find_draw_state.rs — this file sat at its
+                    // 823-line allowlist ceiling; the assembly + the new
+                    // all-match visible-set call are co-located there. The
+                    // closed-bar gate (`find.open` → None) lives INSIDE the
+                    // assembly — the old `if self.find.open` wrapper came with
+                    // the move (rust-reviewer C-1).
+                    let find_state = crate::paint::overlays::find_draw_state::build_find_draw_state(
+                        &self.find, terminal, blink_on, frame_now,
+                    );
                     renderer.find_state = find_state;
                     // v1.7.3-C: Populate note editor overlay state before draw.
                     // `None` when the editor is closed so the renderer skips the

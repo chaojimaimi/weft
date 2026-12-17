@@ -110,6 +110,27 @@ pub(super) fn paint_output_row(ctx: &mut RowPaintCtx<'_>, laid: &LaidRow<'_>, y:
             ctx.clip_bottom,
         );
     }
+    // v1.20.21: all-match pass FIRST (0.20 baseline) — one bucket lookup by
+    // block id, then this row's output matches inside the bucket. The
+    // current match's 0.50 quad below stacks on top (source-over).
+    if let (Some(buckets), Some(id)) = (ctx.find_block_all, block_id) {
+        if let Some(bucket) = buckets.get(&id.0) {
+            for &(mline, is_command, mcol, mlen) in bucket.iter() {
+                if !is_command && mline == line {
+                    find::push_find_highlight(
+                        &mut *ctx.verts,
+                        ctx.find_canvas_all,
+                        line_text,
+                        (mcol, mlen),
+                        ctx.cols,
+                        chunk_idx,
+                        [ctx.left, y],
+                        ctx.clip_bottom,
+                    );
+                }
+            }
+        }
+    }
     if let Some(bh) = ctx.find_block_highlight {
         if bh.0 == block_id.map(|b| b.0).unwrap_or(0) && bh.1 == line && !bh.2 {
             find::push_find_highlight(

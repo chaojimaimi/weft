@@ -114,3 +114,43 @@ fn panel_search_text_rejects_control_text_and_non_text_keys() {
         "F1 must be rejected"
     );
 }
+
+// ── v1.20.21: panel ←→ interception (panel_arrow_action seam) ───────────
+
+use super::panel_arrow_action;
+use crate::panel_query::snap_grapheme_boundary;
+
+/// The interception contract: Left/Right are CONSUMED (Some — the key never
+/// reaches the PTY; the pre-v1.20.21 leak), everything else falls through.
+#[test]
+fn panel_arrow_action_intercepts_left_right_only() {
+    let (query, cursor) = ("abc", 1usize);
+    assert_eq!(panel_arrow_action(KeyCode::Left, query, cursor), Some(0));
+    assert_eq!(panel_arrow_action(KeyCode::Right, query, cursor), Some(2));
+    // NOT intercepted — must fall through to keybindings/PTY exactly as
+    // before (M3 discriminant: a `false`/None here would leak the key).
+    assert_eq!(panel_arrow_action(KeyCode::Up, query, cursor), None);
+    assert_eq!(panel_arrow_action(KeyCode::Char('a'), query, cursor), None);
+    assert_eq!(panel_arrow_action(KeyCode::Escape, query, cursor), None);
+}
+
+/// Movement clamps at both ends of the query (the caret never leaves it).
+#[test]
+fn panel_arrow_action_clamps_at_query_ends() {
+    assert_eq!(panel_arrow_action(KeyCode::Left, "abc", 0), Some(0));
+    assert_eq!(panel_arrow_action(KeyCode::Right, "abc", 3), Some(3));
+}
+
+/// The consumed cursor is always a grapheme boundary — a stale offset
+/// inside a composed sequence snaps instead of splitting it.
+#[test]
+fn panel_arrow_action_cursor_is_grapheme_safe() {
+    let composed = "e\u{0301}f"; // "é"(3 bytes) + "f"
+    let next = panel_arrow_action(KeyCode::Right, composed, 0).expect("consumed");
+    assert_eq!(next, 3, "one → crosses the whole combining cluster");
+    // A stale offset INSIDE the cluster (byte 2) snaps to the cluster start
+    // before moving, so ← lands on the head — never inside the sequence.
+    let stale = snap_grapheme_boundary(composed, 2);
+    assert_eq!(stale, 0, "byte 2 is inside the 3-byte cluster → snaps to 0");
+    assert_eq!(panel_arrow_action(KeyCode::Left, composed, 2), Some(0));
+}

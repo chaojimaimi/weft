@@ -68,6 +68,7 @@ impl MetalRenderer {
             block_action_hovered,
             spinner_phase,
             find_block_highlight,
+            find_block_all,
             palette,
             cache_namespace,
             block_diagnose_state,
@@ -350,13 +351,37 @@ impl MetalRenderer {
             let ui = crate::ui_tokens::UiColors::from_theme(&self.theme)
                 .with_increase_contrast(self.increase_contrast);
             let fm = color_to_normalized(ui.find_match);
-            [fm[0], fm[1], fm[2], 0.50]
+            [
+                fm[0],
+                fm[1],
+                fm[2],
+                crate::paint::overlays::find_draw_state::CURRENT_MATCH_ALPHA,
+            ]
         };
         let find_canvas = find::FindHighlightCanvas {
             cell_width: cw,
             cell_height: ch,
             background_uv: bg_uv,
             color: find_hl_bg,
+        };
+        // v1.20.21: the all-match pass draws at the 0.20 baseline (same
+        // token family; the current match's 0.50 canvas above stays).
+        let find_hl_bg_all = {
+            let ui = crate::ui_tokens::UiColors::from_theme(&self.theme)
+                .with_increase_contrast(self.increase_contrast);
+            let fm = color_to_normalized(ui.find_match);
+            [
+                fm[0],
+                fm[1],
+                fm[2],
+                crate::paint::overlays::find_draw_state::ALL_MATCH_ALPHA,
+            ]
+        };
+        let find_canvas_all = find::FindHighlightCanvas {
+            cell_width: cw,
+            cell_height: ch,
+            background_uv: bg_uv,
+            color: find_hl_bg_all,
         };
 
         let block_canvases = surfaces::push_block_surfaces(
@@ -415,6 +440,8 @@ impl MetalRenderer {
             selection_painted,
             find_hl_bg,
             find_canvas,
+            find_canvas_all,
+            find_block_all,
             preedit_track,
             first_live_line: &mut first_live_line,
             last_live_line: &mut last_live_line,

@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 /// Map a find hit (char range into the prompt-stripped command) onto the
 /// rendered command chunks. Mirrors `block_match_visual_ranges` but takes
 /// the actual rendered chunks (dual-capacity wrapping) instead of
@@ -33,6 +35,52 @@ pub(super) fn find_chunk_visual_ranges(
         source_col += chunk_len;
     }
     ranges
+}
+
+/// v1.20.21: the all-match pass for command-line rows (LaidRow::Command and
+/// LiveCommand share it). Draws every `is_command` bucket entry for
+/// `block_key` at the 0.20 baseline through `find_canvas_all`, projected
+/// into `chunk_idx` exactly like the current-match arm that follows the
+/// call site (same `prefix_chars` strip + `find_chunk_visual_ranges`).
+pub(super) fn push_command_find_all(
+    ctx: &mut super::row_paint::RowPaintCtx<'_>,
+    block_key: u64,
+    chunks: &Rc<[String]>,
+    prefix_chars: usize,
+    lx: f32,
+    cy: f32,
+    chunk_idx: usize,
+) {
+    let Some(bucket) = ctx
+        .find_block_all
+        .and_then(|buckets| buckets.get(&block_key))
+    else {
+        return;
+    };
+    for &(_, is_command, mcol, mlen) in bucket.iter() {
+        if !is_command {
+            continue;
+        }
+        let hit_start = mcol.saturating_sub(prefix_chars);
+        let hit_end = mcol.saturating_add(mlen).saturating_sub(prefix_chars);
+        if hit_end <= hit_start {
+            continue;
+        }
+        for (rci, dcol, dlen) in find_chunk_visual_ranges(chunks, hit_start, hit_end) {
+            if rci != chunk_idx {
+                continue;
+            }
+            let x0 = lx + dcol as f32 * ctx.cw;
+            super::clip::push_quad_clipped(
+                &mut *ctx.verts,
+                [x0, cy, x0 + dlen as f32 * ctx.cw, cy + ctx.ch],
+                ctx.bg_uv,
+                [0.0; 4],
+                ctx.find_canvas_all.color,
+                ctx.clip_bottom,
+            );
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

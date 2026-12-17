@@ -31,5 +31,8 @@ pub(crate) mod modal;
 pub(crate) mod overlay;
 pub(crate) mod panel;
 pub(crate) mod prompt;
+// v1.20.21 (P1-5): settings handler moved verbatim out of
+// settings_controller.rs (4-line ceiling headroom split).
+pub(crate) mod settings;
 pub(crate) mod tab_bar;
 pub(crate) mod terminal;

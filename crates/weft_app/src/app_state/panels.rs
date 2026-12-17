@@ -11,6 +11,12 @@ use crate::paint::ui_helpers::PanelFilteredCache;
 pub struct PanelState {
     pub open: bool,
     pub query: String,
+    /// v1.20.21: in-word caret — a BYTE offset into `query` (the note
+    /// editor's byte-offset convention; Find/palette have no caret model).
+    /// All movement/edits snap to grapheme boundaries via the pure
+    /// `panel_query` functions, so the offset is always a valid boundary.
+    /// Pure tail edits (the pre-v1.20.21 behavior) keep it at `query.len()`.
+    pub query_cursor: usize,
     /// v1.12.26 (P1-03): active IME composition for the panel search box —
     /// mirrors `find.ime_preedit` (palette/note precedent). Rendered inline
     /// after the query; cleared on commit/query clear/close.

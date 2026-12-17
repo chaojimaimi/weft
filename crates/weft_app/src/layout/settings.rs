@@ -59,6 +59,11 @@ pub struct SettingsLayout {
     /// `None` when the toolbar is hidden, no active profile to delete, or
     /// the button is culled.
     pub profile_delete_button: Option<Rect>,
+    /// v1.20.21: the physical cell width the layout was computed with. The
+    /// scene's right-edge stepper zones are expressed in cells ("预留 2 列"),
+    /// so the hit-test geometry reads the SAME width source as the paint —
+    /// no caller-side re-derivation to drift.
+    pub cell_w: f32,
 }
 
 /// F5: Narrow-window breakpoint (logical points). Below this, the settings
@@ -218,6 +223,7 @@ pub fn layout_settings(
         profile_toolbar_rect,
         profile_create_button,
         profile_delete_button,
+        cell_w: cw,
     })
 }
 

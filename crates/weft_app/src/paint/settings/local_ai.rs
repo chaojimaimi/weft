@@ -89,6 +89,15 @@ impl MetalRenderer {
                     crate::settings_component::SettingsTarget::ContentRow(i),
                     is_sel,
                 ),
+                // v1.20.21: rows 0-6 adjustable (toggle/cycle/steps); row 7
+                // is the Test Connection action — no steppers.
+                crate::settings_validation::row_control_kind(
+                    crate::overlay::SettingsTab::LocalAi,
+                    i,
+                    0,
+                ),
+                s.is_narrow,
+                crate::settings_component::settings_row_hovered_sub(s.hovered, i),
                 content_x0,
                 content_x1,
                 value_x,

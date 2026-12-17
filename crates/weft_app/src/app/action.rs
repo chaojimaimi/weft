@@ -68,6 +68,8 @@ impl crate::App {
                     self.panel.open = true;
                     // Fresh search/selection each time the panel opens.
                     self.panel.query.clear();
+                    // v1.20.21: the caret rides the cleared query (tail = 0).
+                    self.panel.query_cursor = 0;
                     self.panel.clear_transient_selection();
                     self.panel.search_focused = false;
                 }

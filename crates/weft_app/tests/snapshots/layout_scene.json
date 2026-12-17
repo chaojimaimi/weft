@@ -487,7 +487,7 @@
       "footer_y": 596.0,
       "max_rows": 23,
       "scene": {
-        "hit_count": 20,
+        "hit_count": 38,
         "hits": [
           {
             "bounds": [
@@ -608,12 +608,66 @@
           },
           {
             "bounds": [
+              398.5,
+              359.6,
+              407.5,
+              377.6
+            ],
+            "target": "ContentStepperDown(11)"
+          },
+          {
+            "bounds": [
+              407.5,
+              359.6,
+              416.5,
+              377.6
+            ],
+            "target": "ContentStepperUp(11)"
+          },
+          {
+            "bounds": [
+              250.0,
+              359.6,
+              416.5,
+              377.6
+            ],
+            "target": "ContentValueZone(11)"
+          },
+          {
+            "bounds": [
               83.5,
               359.6,
               416.5,
               377.6
             ],
             "target": "ContentRow(11)"
+          },
+          {
+            "bounds": [
+              398.5,
+              377.6,
+              407.5,
+              395.6
+            ],
+            "target": "ContentStepperDown(12)"
+          },
+          {
+            "bounds": [
+              407.5,
+              377.6,
+              416.5,
+              395.6
+            ],
+            "target": "ContentStepperUp(12)"
+          },
+          {
+            "bounds": [
+              250.0,
+              377.6,
+              416.5,
+              395.6
+            ],
+            "target": "ContentValueZone(12)"
           },
           {
             "bounds": [
@@ -626,12 +680,66 @@
           },
           {
             "bounds": [
+              398.5,
+              395.6,
+              407.5,
+              413.6
+            ],
+            "target": "ContentStepperDown(13)"
+          },
+          {
+            "bounds": [
+              407.5,
+              395.6,
+              416.5,
+              413.6
+            ],
+            "target": "ContentStepperUp(13)"
+          },
+          {
+            "bounds": [
+              250.0,
+              395.6,
+              416.5,
+              413.6
+            ],
+            "target": "ContentValueZone(13)"
+          },
+          {
+            "bounds": [
               83.5,
               395.6,
               416.5,
               413.6
             ],
             "target": "ContentRow(13)"
+          },
+          {
+            "bounds": [
+              398.5,
+              413.6,
+              407.5,
+              431.6
+            ],
+            "target": "ContentStepperDown(14)"
+          },
+          {
+            "bounds": [
+              407.5,
+              413.6,
+              416.5,
+              431.6
+            ],
+            "target": "ContentStepperUp(14)"
+          },
+          {
+            "bounds": [
+              250.0,
+              413.6,
+              416.5,
+              431.6
+            ],
+            "target": "ContentValueZone(14)"
           },
           {
             "bounds": [
@@ -644,12 +752,66 @@
           },
           {
             "bounds": [
+              398.5,
+              431.6,
+              407.5,
+              449.6
+            ],
+            "target": "ContentStepperDown(15)"
+          },
+          {
+            "bounds": [
+              407.5,
+              431.6,
+              416.5,
+              449.6
+            ],
+            "target": "ContentStepperUp(15)"
+          },
+          {
+            "bounds": [
+              250.0,
+              431.6,
+              416.5,
+              449.6
+            ],
+            "target": "ContentValueZone(15)"
+          },
+          {
+            "bounds": [
               83.5,
               431.6,
               416.5,
               449.6
             ],
             "target": "ContentRow(15)"
+          },
+          {
+            "bounds": [
+              398.5,
+              449.6,
+              407.5,
+              467.6
+            ],
+            "target": "ContentStepperDown(16)"
+          },
+          {
+            "bounds": [
+              407.5,
+              449.6,
+              416.5,
+              467.6
+            ],
+            "target": "ContentStepperUp(16)"
+          },
+          {
+            "bounds": [
+              250.0,
+              449.6,
+              416.5,
+              467.6
+            ],
+            "target": "ContentValueZone(16)"
           },
           {
             "bounds": [
@@ -1170,7 +1332,7 @@
       "footer_y": 774.0,
       "max_rows": 33,
       "scene": {
-        "hit_count": 30,
+        "hit_count": 48,
         "hits": [
           {
             "bounds": [
@@ -1363,12 +1525,66 @@
           },
           {
             "bounds": [
+              1206.9,
+              363.6,
+              1215.9,
+              381.6
+            ],
+            "target": "ContentStepperDown(11)"
+          },
+          {
+            "bounds": [
+              1215.9,
+              363.6,
+              1224.9,
+              381.6
+            ],
+            "target": "ContentStepperUp(11)"
+          },
+          {
+            "bounds": [
+              860.652,
+              363.6,
+              1206.9,
+              381.6
+            ],
+            "target": "ContentValueZone(11)"
+          },
+          {
+            "bounds": [
               496.404,
               363.6,
               1224.9,
               381.6
             ],
             "target": "ContentRow(11)"
+          },
+          {
+            "bounds": [
+              1206.9,
+              381.6,
+              1215.9,
+              399.6
+            ],
+            "target": "ContentStepperDown(12)"
+          },
+          {
+            "bounds": [
+              1215.9,
+              381.6,
+              1224.9,
+              399.6
+            ],
+            "target": "ContentStepperUp(12)"
+          },
+          {
+            "bounds": [
+              860.652,
+              381.6,
+              1206.9,
+              399.6
+            ],
+            "target": "ContentValueZone(12)"
           },
           {
             "bounds": [
@@ -1381,12 +1597,66 @@
           },
           {
             "bounds": [
+              1206.9,
+              399.6,
+              1215.9,
+              417.6
+            ],
+            "target": "ContentStepperDown(13)"
+          },
+          {
+            "bounds": [
+              1215.9,
+              399.6,
+              1224.9,
+              417.6
+            ],
+            "target": "ContentStepperUp(13)"
+          },
+          {
+            "bounds": [
+              860.652,
+              399.6,
+              1206.9,
+              417.6
+            ],
+            "target": "ContentValueZone(13)"
+          },
+          {
+            "bounds": [
               496.404,
               399.6,
               1224.9,
               417.6
             ],
             "target": "ContentRow(13)"
+          },
+          {
+            "bounds": [
+              1206.9,
+              417.6,
+              1215.9,
+              435.6
+            ],
+            "target": "ContentStepperDown(14)"
+          },
+          {
+            "bounds": [
+              1215.9,
+              417.6,
+              1224.9,
+              435.6
+            ],
+            "target": "ContentStepperUp(14)"
+          },
+          {
+            "bounds": [
+              860.652,
+              417.6,
+              1206.9,
+              435.6
+            ],
+            "target": "ContentValueZone(14)"
           },
           {
             "bounds": [
@@ -1399,12 +1669,66 @@
           },
           {
             "bounds": [
+              1206.9,
+              435.6,
+              1215.9,
+              453.6
+            ],
+            "target": "ContentStepperDown(15)"
+          },
+          {
+            "bounds": [
+              1215.9,
+              435.6,
+              1224.9,
+              453.6
+            ],
+            "target": "ContentStepperUp(15)"
+          },
+          {
+            "bounds": [
+              860.652,
+              435.6,
+              1206.9,
+              453.6
+            ],
+            "target": "ContentValueZone(15)"
+          },
+          {
+            "bounds": [
               496.404,
               435.6,
               1224.9,
               453.6
             ],
             "target": "ContentRow(15)"
+          },
+          {
+            "bounds": [
+              1206.9,
+              453.6,
+              1215.9,
+              471.6
+            ],
+            "target": "ContentStepperDown(16)"
+          },
+          {
+            "bounds": [
+              1215.9,
+              453.6,
+              1224.9,
+              471.6
+            ],
+            "target": "ContentStepperUp(16)"
+          },
+          {
+            "bounds": [
+              860.652,
+              453.6,
+              1206.9,
+              471.6
+            ],
+            "target": "ContentValueZone(16)"
           },
           {
             "bounds": [

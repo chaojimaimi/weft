@@ -404,6 +404,9 @@ impl MetalRenderer {
                         s.paste_rows,
                     );
                     for (i, (label, value)) in rows.iter().enumerate() {
+                        // v1.20.21: Input rows 0-3 are Bool, row 4 an Enum cycle.
+                        let row_kind =
+                            crate::settings_validation::row_control_kind(SettingsTab::Input, i, 0);
                         self.push_settings_row(
                             &mut verts,
                             content_top + i as f32 * ch,
@@ -416,6 +419,9 @@ impl MetalRenderer {
                                 SettingsTarget::ContentRow(i),
                                 s.selection == i,
                             ),
+                            row_kind,
+                            s.is_narrow,
+                            crate::settings_component::settings_row_hovered_sub(s.hovered, i),
                             content_x0,
                             content_x1,
                             value_x,
@@ -485,6 +491,9 @@ impl MetalRenderer {
                     for (i, (label, value, err_label)) in rows.iter().enumerate() {
                         let row_y = content_top + i as f32 * ch;
                         let is_sel = i == s.selection;
+                        // v1.20.21: all three Window rows are Number steps.
+                        let row_kind =
+                            crate::settings_validation::row_control_kind(SettingsTab::Window, i, 0);
                         self.push_settings_row(
                             &mut verts,
                             row_y,
@@ -497,6 +506,9 @@ impl MetalRenderer {
                                 SettingsTarget::ContentRow(i),
                                 is_sel,
                             ),
+                            row_kind,
+                            s.is_narrow,
+                            crate::settings_component::settings_row_hovered_sub(s.hovered, i),
                             content_x0,
                             content_x1,
                             value_x,

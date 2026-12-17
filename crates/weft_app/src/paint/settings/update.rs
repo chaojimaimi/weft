@@ -58,6 +58,14 @@ impl MetalRenderer {
                     crate::settings_component::SettingsTarget::ContentRow(i),
                     is_sel,
                 ),
+                // v1.20.21: row 0 Enum cycle; rows 1-2 read-only/action.
+                crate::settings_validation::row_control_kind(
+                    crate::overlay::SettingsTab::Update,
+                    i,
+                    0,
+                ),
+                s.is_narrow,
+                crate::settings_component::settings_row_hovered_sub(s.hovered, i),
                 content_x0,
                 content_x1,
                 value_x,

@@ -119,20 +119,46 @@ impl MetalRenderer {
             crate::paint::primitives::ROUNDED_RECT_SEGMENTS,
         );
 
-        // ── Match highlight (yellow translucent overlay on grid cells) ──
+        // ── Match highlights (yellow translucent overlay on grid cells) ──
         // Drawn over the grid content area, independent of the popup card.
-        // F2 P1-1: split the highlight around the cursor cell so the cursor
-        // stays visible underneath when `show_cursor` is true and the cursor
-        // sits inside the highlighted range.
+        // v1.20.21: TWO passes in ONE vertex stream — ALL visible matches
+        // first at the 0.20 baseline alpha, then the current match at 0.50
+        // (source-over stacking gives the current cell an effective
+        // 1 − 0.8×0.5 = 0.60 where both overlap: a 3× intensity separation
+        // against the 0.20 baseline). The all-match pass gets NO cursor
+        // let-out (the low alpha never occludes the cursor cell).
+        let ui = crate::ui_tokens::UiColors::from_theme(&self.theme)
+            .with_increase_contrast(self.increase_contrast);
+        let fm = color_to_normalized(ui.find_match);
+        // F3-5: use the semantic find_match token instead of a hardcoded
+        // yellow so the color adapts to the active theme.
+        for (row, col, len) in &find.all_highlights {
+            let hy0 = ctx.row_y(*row);
+            let hy1 = hy0 + ch;
+            let sx0 = ctx.col_x(*col);
+            let sx1 = sx0 + *len as f32 * cw;
+            push_quad(
+                &mut verts,
+                [sx0, hy0, sx1, hy1],
+                bg_uv,
+                [0.0; 4],
+                [
+                    fm[0],
+                    fm[1],
+                    fm[2],
+                    crate::paint::overlays::find_draw_state::ALL_MATCH_ALPHA,
+                ],
+            );
+        }
         if let Some((row, col, len)) = find.highlight {
             let hy0 = ctx.row_y(row);
             let hy1 = hy0 + ch;
-            // F3-5: use the semantic find_match token instead of a hardcoded
-            // yellow so the color adapts to the active theme.
-            let ui = crate::ui_tokens::UiColors::from_theme(&self.theme)
-                .with_increase_contrast(self.increase_contrast);
-            let fm = color_to_normalized(ui.find_match);
-            let highlight_color = [fm[0], fm[1], fm[2], 0.50];
+            let highlight_color = [
+                fm[0],
+                fm[1],
+                fm[2],
+                crate::paint::overlays::find_draw_state::CURRENT_MATCH_ALPHA,
+            ];
             for (seg_col, seg_len) in split_highlight_around_cursor(
                 col,
                 len,

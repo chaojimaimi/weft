@@ -408,6 +408,180 @@ pub(crate) fn settings_tab_row_count(
     }
 }
 
+/// v1.20.21: the mouse-control class of a Settings content row. Drives the
+/// Scene sub-target registration (Number/Enum/Bool rows get right-edge
+/// steppers + a value zone), the hover affordance and the click mapping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ControlKind {
+    /// Numeric step row (±step via `adjust_settings_value`).
+    Number,
+    /// List-cycle row (Logo/Font/Model/tiers — +1 wraps to the next entry).
+    Enum,
+    /// Boolean row (`directional_bool`; the mouse value-zone derives its
+    /// delta from the current value so a click toggles).
+    Bool,
+    /// Action button row (Import/Export/Test Connection/Check Now) —
+    /// dedicated targets, never steppers.
+    Action,
+    /// Display-only row (URL, Update status, Keybindings list, Advanced
+    /// placeholders) — no sub-zones, click selects only.
+    ReadOnly,
+    /// Appearance theme pick-list rows (click applies via
+    /// `apply_settings_selection`; no steppers).
+    Pick,
+}
+
+impl ControlKind {
+    /// True when the row carries the right-edge stepper affordance
+    /// (◀▶ migrate target: value/enum/boolean adjustment rows only).
+    pub(crate) fn is_adjustable(self) -> bool {
+        matches!(
+            self,
+            ControlKind::Number | ControlKind::Enum | ControlKind::Bool
+        )
+    }
+}
+
+/// v1.20.21: the full 8-tab × all-rows control-kind table (the mouse twin
+/// of `adjust_settings_value`'s dispatch + the action-row targets). The
+/// Appearance offset is dynamic (theme rows shift the adjustment rows), so
+/// the caller passes `visible_appearance_theme_count` — drift is pinned by
+/// the tests module (each arm mirrors the `adjust_*_row` mapping it feeds).
+pub(crate) fn row_control_kind(
+    tab: crate::overlay::SettingsTab,
+    row: usize,
+    appearance_theme_count: usize,
+) -> ControlKind {
+    use crate::overlay::SettingsTab;
+    match tab {
+        SettingsTab::Appearance => {
+            if row < appearance_theme_count {
+                return ControlKind::Pick;
+            }
+            match row - appearance_theme_count {
+                0..=1 => ControlKind::Enum,   // Logo Variant / Font family
+                2..=4 => ControlKind::Number, // Size / Line height / Opacity
+                5 => ControlKind::Bool,       // Semantic output toggle
+                _ => ControlKind::ReadOnly,
+            }
+        }
+        // adjust_terminal_row: rows 0-3 numeric (scrollback/padding×2/
+        // contrast), row 4 the Session recovery cycle.
+        SettingsTab::Terminal => match row {
+            0..=3 => ControlKind::Number,
+            4 => ControlKind::Enum,
+            _ => ControlKind::ReadOnly,
+        },
+        // adjust_blocks_row: all four rows numeric steps.
+        SettingsTab::Blocks => match row {
+            0..=3 => ControlKind::Number,
+            _ => ControlKind::ReadOnly,
+        },
+        // adjust_input_row: rows 0-3 toggles, row 4 the paste-threshold tier.
+        SettingsTab::Input => match row {
+            0..=3 => ControlKind::Bool,
+            4 => ControlKind::Enum,
+            _ => ControlKind::ReadOnly,
+        },
+        // Read-only binding list — ←/→ has no meaning here either.
+        SettingsTab::Keybindings => ControlKind::ReadOnly,
+        // Window width/height/sidebar width — numeric steps.
+        SettingsTab::Window => match row {
+            0..=2 => ControlKind::Number,
+            _ => ControlKind::ReadOnly,
+        },
+        // LocalAi: 0 enable toggle, 1 model cycle, 2 URL (read-only), 3-4
+        // numeric, 5-6 toggles, 7 the Test Connection action.
+        SettingsTab::LocalAi => match row {
+            0 | 5 | 6 => ControlKind::Bool,
+            1 => ControlKind::Enum,
+            2 => ControlKind::ReadOnly,
+            3 | 4 => ControlKind::Number,
+            7 => ControlKind::Action,
+            _ => ControlKind::ReadOnly,
+        },
+        // Update: 0 tier cycle, 1 status display, 2 the Check Now action.
+        SettingsTab::Update => match row {
+            0 => ControlKind::Enum,
+            1 => ControlKind::ReadOnly,
+            2 => ControlKind::Action,
+            _ => ControlKind::ReadOnly,
+        },
+        // Advanced: 0-1 placeholders, 2-3 Import/Export actions, 4 toggle,
+        // 5 threshold cycle, 6 sound toggle, 7 OSC52 3-state cycle.
+        SettingsTab::Advanced => match row {
+            0 | 1 => ControlKind::ReadOnly,
+            2 | 3 => ControlKind::Action,
+            4 | 6 => ControlKind::Bool,
+            5 | 7 => ControlKind::Enum,
+            _ => ControlKind::ReadOnly,
+        },
+    }
+}
+
+/// v1.20.21: the current value of a Bool-kind row, read off the draft (the
+/// mouse value-zone derives its `directional_bool` delta from this — a
+/// fixed +1 could never turn a row off, review P1-2). `None` when the row
+/// is not a Bool row (callers re-check via [`row_control_kind`]).
+pub(crate) fn settings_row_bool_value(
+    draft: &Config,
+    tab: crate::overlay::SettingsTab,
+    row: usize,
+    appearance_theme_count: usize,
+) -> Option<bool> {
+    use crate::overlay::SettingsTab;
+    if row_control_kind(tab, row, appearance_theme_count) != ControlKind::Bool {
+        return None;
+    }
+    match tab {
+        SettingsTab::Appearance => Some(draft.theme.semantic_output_enabled()),
+        SettingsTab::Input => match row {
+            0 => Some(draft.editor.submit_on_ctrl_enter),
+            1 => Some(draft.editor.smart_select),
+            2 => Some(draft.paste.confirm_large),
+            3 => Some(draft.paste.confirm_control_chars),
+            _ => None,
+        },
+        SettingsTab::LocalAi => match row {
+            0 => Some(draft.ai.is_configured()),
+            5 => Some(draft.ai.enable_command_generation),
+            6 => Some(draft.ai.enable_error_diagnosis),
+            _ => None,
+        },
+        SettingsTab::Advanced => match row {
+            4 => Some(draft.notifications.enabled),
+            6 => Some(draft.notifications.sound),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// v1.20.21: the ValueZone click delta for a content row — the pure decision
+/// core of the mouse mapping (the `mouse_press/settings.rs` arm applies it
+/// through the SAME `adjust_settings_value` the keyboard ←/→ uses).
+///
+/// - Bool rows: derived from the CURRENT value (`directional_bool(current,
+///   delta)` is `on` for every positive delta — a fixed +1 could never turn
+///   a row off, review P1-2). on → −1, off/unknown → +1.
+/// - Number/Enum rows: +1 (数值点值区=步进 +1 / 枚举循环到下一项).
+/// - Non-adjustable rows never register a ValueZone; the function still
+///   returns the neutral +1 so the mapping is total.
+pub(crate) fn value_zone_click_delta(
+    draft: &Config,
+    tab: crate::overlay::SettingsTab,
+    row: usize,
+    appearance_theme_count: usize,
+) -> i32 {
+    if row_control_kind(tab, row, appearance_theme_count) == ControlKind::Bool
+        && settings_row_bool_value(draft, tab, row, appearance_theme_count) == Some(true)
+    {
+        -1
+    } else {
+        1
+    }
+}
+
 /// v1.12.19 (PLAN_v11217 §3.8 T13b): adjust the Settings Blocks-page row
 /// `row` by `delta`. Row 0 is the per-tab in-memory retention cap
 /// (±50, clamped 0..=[`BLOCKS_RETAINED_LIMIT_MAX`]; 0 disables retention);

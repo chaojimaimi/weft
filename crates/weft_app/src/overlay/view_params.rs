@@ -28,6 +28,9 @@ pub struct PanelViewParams<'a> {
     pub panel_width: f32,
     pub panel_open: bool,
     pub panel_query: &'a str,
+    /// v1.20.21: in-word caret — byte offset into `panel_query` (the
+    /// `panel_query` module's model; drives the paint's edge-follow window).
+    pub panel_query_cursor: usize,
     /// v1.12.26 (P1-03): active IME composition for the panel search box.
     pub panel_ime_preedit: &'a str,
     pub panel_selection: usize,

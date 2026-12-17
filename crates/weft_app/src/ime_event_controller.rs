@@ -231,7 +231,16 @@ impl App {
                             self.arm_find_refresh();
                         }
                         event_replay::ImeCommitTarget::PanelSearch => {
-                            self.panel.query.push_str(&text);
+                            // v1.20.21: the commit lands AT the caret (offset
+                            // model — a tail caret reproduces the old
+                            // `push_str` exactly) and the caret rides past it.
+                            let (new_query, new_cursor) = crate::panel_query::panel_query_insert(
+                                &self.panel.query,
+                                self.panel.query_cursor,
+                                &text,
+                            );
+                            self.panel.query = new_query;
+                            self.panel.query_cursor = new_cursor;
                             // v1.12.26 (P1-03): same commit-consumes-preedit
                             // contract as the find bar.
                             self.panel.ime_preedit.clear();

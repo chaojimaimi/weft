@@ -48,6 +48,15 @@ pub(crate) enum SettingsTarget {
     LocalAiTestConnection,
     /// v1.13.0: Update "Check Now" row — one-shot Sparkle check (plan D4).
     UpdateCheckNow,
+    /// v1.20.21: the ◀ half of an adjustable ContentRow's right-edge stepper
+    /// zone — `adjust_settings_value(-1)`. Index = the ContentRow index space.
+    ContentStepperDown(usize),
+    /// v1.20.21: the ▶ half of the stepper zone — `adjust_settings_value(+1)`.
+    ContentStepperUp(usize),
+    /// v1.20.21: the value-text zone of an adjustable ContentRow. Number:
+    /// step +1. Enum: cycle +1. Bool: derived toggle (delta from the current
+    /// value, review P1-2 — a fixed +1 could never turn a row off).
+    ContentValueZone(usize),
 }
 
 pub(crate) const APPEARANCE_ADJUSTMENT_ROWS: usize = 6;
@@ -89,12 +98,53 @@ pub(crate) fn settings_scene_row_window(
 /// space is `SettingsState::selection`'s (the scene registers rows in
 /// selection space; the Keybindings tab adds `scroll_offset`), so paint
 /// sites pass the same row index they compare against `selection`.
+///
+/// v1.20.21: hover stores `(row, Option<子区>)` as a full target — a
+/// sub-zone hover must keep the ROW background lit (review P3: the row
+/// highlight must not vanish when the pointer enters a stepper), so
+/// ContentRow's arm matches by the hovered target's ROW component.
 pub(crate) fn settings_row_hovered(
     hovered: Option<SettingsTarget>,
     target: SettingsTarget,
     is_selected: bool,
 ) -> bool {
-    !is_selected && hovered == Some(target)
+    if is_selected {
+        return false;
+    }
+    match (hovered, target) {
+        (Some(h), SettingsTarget::ContentRow(row)) => settings_target_row(Some(h)) == Some(row),
+        (Some(h), t) => h == t,
+        (None, _) => false,
+    }
+}
+
+/// v1.20.21: the content-row index a hover/press target belongs to
+/// (`None` for non-row targets — sidebar categories, buttons, actions).
+pub(crate) fn settings_target_row(target: Option<SettingsTarget>) -> Option<usize> {
+    match target {
+        Some(SettingsTarget::ContentRow(row))
+        | Some(SettingsTarget::ContentStepperDown(row))
+        | Some(SettingsTarget::ContentStepperUp(row))
+        | Some(SettingsTarget::ContentValueZone(row)) => Some(row),
+        _ => None,
+    }
+}
+
+/// v1.20.21: the hovered SUB-zone of content row `row`, if the stored hover
+/// points at one of its sub targets (steppers / value zone). The paint
+/// sites stack this highlight OVER the row background.
+pub(crate) fn settings_row_hovered_sub(
+    hovered: Option<SettingsTarget>,
+    row: usize,
+) -> Option<SettingsTarget> {
+    hovered.filter(|h| {
+        matches!(
+            h,
+            SettingsTarget::ContentStepperDown(_)
+                | SettingsTarget::ContentStepperUp(_)
+                | SettingsTarget::ContentValueZone(_)
+        ) && settings_target_row(Some(*h)) == Some(row)
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -319,6 +369,29 @@ pub(crate) fn build_settings_scene(
             }
             let row_y = layout.content_top + visible_index as f32 * cell_h;
             let row_rect: Rect = [layout.content_x0, row_y, layout.content_x1, row_y + cell_h];
+            // v1.20.21: adjustable rows register their in-row sub targets
+            // BEFORE the whole-row rect — `settings_target_at` keeps the
+            // first-half-open-rect-hit rule, so sub-rects win over the row.
+            // Steppers register before the ValueZone: on the narrow panel
+            // the right edge sits INSIDE the value zone and an edge hit must
+            // resolve to a Stepper (复审 P3-3). Hit-only: the row's semantic
+            // node already describes the row for accessibility.
+            let kind = crate::settings_validation::row_control_kind(active_tab, row, theme_count);
+            let is_narrow = layout.show_content && !layout.show_sidebar;
+            if let Some(sub) = content_row_subzones(row_rect, kind, is_narrow, layout.cell_w) {
+                scene.hits.push(HitRegion::from_rect(
+                    sub.stepper_dn,
+                    SettingsTarget::ContentStepperDown(row),
+                ));
+                scene.hits.push(HitRegion::from_rect(
+                    sub.stepper_up,
+                    SettingsTarget::ContentStepperUp(row),
+                ));
+                scene.hits.push(HitRegion::from_rect(
+                    sub.value_zone,
+                    SettingsTarget::ContentValueZone(row),
+                ));
+            }
             scene.hits.push(HitRegion::from_rect(
                 row_rect,
                 SettingsTarget::ContentRow(row),
@@ -460,6 +533,60 @@ pub(crate) fn build_settings_scene(
     let _ = box_x0;
 
     scene
+}
+
+/// v1.20.21: reserved right-edge width of the stepper zone, in cells
+/// (the value text budget shrinks by the same amount — rows.rs).
+pub(crate) const STEPPER_ZONE_COLS: f32 = 2.0;
+
+/// v1.20.21: the three sub-zones of an adjustable ContentRow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ContentRowSubzones {
+    /// ◀ half of the right-edge zone (`adjust_settings_value(-1)`).
+    pub stepper_dn: Rect,
+    /// ▶ half of the right-edge zone (`adjust_settings_value(+1)`).
+    pub stepper_up: Rect,
+    /// The value-text zone (right half of the row).
+    pub value_zone: Rect,
+}
+
+/// v1.20.21: sub-zone geometry for one adjustable content row — a pure
+/// function shared by the Scene registration and the paint overlay so the
+/// hit rects cannot drift from the drawn affordance.
+///
+/// - Stepper zone: the row's right edge, fixed `STEPPER_ZONE_COLS` cells
+///   wide, split into ◀ (down) and ▶ (up) halves — in BOTH modes.
+/// - Value zone: the row's right half. Wide mode carves the stepper edge
+///   OUT (zero overlap); the narrow panel keeps the stepper zone AT the
+///   right edge INSIDE the value zone (复审 P3-3) — registration order
+///   (StepperDown, StepperUp BEFORE ValueZone) makes an edge hit resolve
+///   to a Stepper under the first-half-open-rect-hit rule.
+/// - ReadOnly / Action / Pick rows have no sub-zones → `None`.
+pub(crate) fn content_row_subzones(
+    row_rect: Rect,
+    kind: crate::settings_validation::ControlKind,
+    is_narrow: bool,
+    cw: f32,
+) -> Option<ContentRowSubzones> {
+    if !kind.is_adjustable() {
+        return None;
+    }
+    let [x0, y0, x1, y1] = row_rect;
+    // Degenerate rows (zero width) cannot host zones.
+    if x1 <= x0 {
+        return None;
+    }
+    let zone_w = (STEPPER_ZONE_COLS * cw).min(x1 - x0);
+    let stepper_dn = [x1 - zone_w, y0, x1 - zone_w * 0.5, y1];
+    let stepper_up = [x1 - zone_w * 0.5, y0, x1, y1];
+    let mid = x0 + (x1 - x0) * 0.5;
+    let value_x1 = if is_narrow { x1 } else { x1 - zone_w };
+    let value_zone = [mid, y0, value_x1, y1];
+    Some(ContentRowSubzones {
+        stepper_dn,
+        stepper_up,
+        value_zone,
+    })
 }
 
 /// Resolve a physical-pixel point to the topmost settings target.

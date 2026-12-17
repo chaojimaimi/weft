@@ -543,9 +543,12 @@ impl App {
     }
 
     /// v1.13.17 S2: settings target hover — same modal story as the palette.
-    /// The state stores exactly what `settings_target_at` resolves; only the
-    /// row targets (SidebarCategory / Theme / ContentRow) get a painted
-    /// hover background, so button targets simply never highlight.
+    /// The state stores exactly what `settings_target_at` resolves — since
+    /// v1.20.21 that includes the in-row sub targets (steppers/value zone),
+    /// which is the `(row, Option<子区>)` hover encoding: the paint side
+    /// lights the row background via the hovered target's ROW component
+    /// (`settings_row_hovered`) and stacks the sub-zone overlay on top
+    /// (`settings_row_hovered_sub`). Button/action targets never highlight.
     pub(super) fn update_settings_hover(&mut self, x: f64, y: f64) {
         let hit = self.settings_target_at(x as f32, y as f32);
         if hit != self.settings.hovered {

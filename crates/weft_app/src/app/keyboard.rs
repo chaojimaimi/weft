@@ -389,8 +389,30 @@ impl crate::App {
                 self.request_redraw();
                 true
             }
+            // v1.20.21: ←→ move the in-word caret — CONSUMED here so the key
+            // never leaks to the PTY (previously there was no interception
+            // arm and ←/→ fell through to the shell while the search box was
+            // focused). Pure movement: no re-filter, no list re-anchor
+            // (input-still-filters stays; moving is not editing).
+            KeyCode::Left | KeyCode::Right => {
+                let Some(new_cursor) =
+                    panel_arrow_action(key, &self.panel.query, self.panel.query_cursor)
+                else {
+                    return false;
+                };
+                self.panel.query_cursor = new_cursor;
+                self.request_redraw();
+                true
+            }
             KeyCode::Backspace => {
-                self.panel.query.pop();
+                // v1.20.21: delete the grapheme BEFORE the caret (offset
+                // model — at the tail this is exactly the old `pop()`).
+                let (new_query, new_cursor) = crate::panel_query::panel_query_backspace(
+                    &self.panel.query,
+                    self.panel.query_cursor,
+                );
+                self.panel.query = new_query;
+                self.panel.query_cursor = new_cursor;
                 // v1.13.18 P3 (评审 P2c): a query change re-anchors the list —
                 // reset selection AND window to the newest row, otherwise the
                 // freshly-selected top row can sit above the window.
@@ -412,7 +434,15 @@ impl crate::App {
                 let Some(typed) = panel_search_text(key, mods, text) else {
                     return false;
                 };
-                self.panel.query.push_str(&typed);
+                // v1.20.21: insert AT the caret (offset model — a tail caret
+                // reproduces the old `push_str` exactly).
+                let (new_query, new_cursor) = crate::panel_query::panel_query_insert(
+                    &self.panel.query,
+                    self.panel.query_cursor,
+                    &typed,
+                );
+                self.panel.query = new_query;
+                self.panel.query_cursor = new_cursor;
                 // v1.13.18 P3 (评审 P2c): same re-anchor as Backspace — the
                 // filtered list restarts at its newest row.
                 self.panel.selection = 0;
@@ -641,6 +671,21 @@ pub(crate) fn panel_search_text(
     // type "\t" into the search box instead of falling through.
     let typed = text?;
     (!typed.is_empty() && !typed.chars().any(char::is_control)).then(|| typed.to_string())
+}
+
+/// v1.20.21: the ←/→ interception decision for the panel search caret — the
+/// pure seam IS the main path's test contract (there is no App-level key
+/// harness: keyboard_tests are all-pure, event_replay is a behavioral
+/// mirror). `Some(new_cursor)` = the key is CONSUMED (the caret moved; the
+/// PTY never sees the key — the v1.20.21 leak fix). `None` = not an
+/// intercepted key, fall through as before.
+pub(crate) fn panel_arrow_action(key: KeyCode, query: &str, cursor: usize) -> Option<usize> {
+    let delta = match key {
+        KeyCode::Left => -1,
+        KeyCode::Right => 1,
+        _ => return None,
+    };
+    Some(crate::panel_query::panel_query_move(query, cursor, delta))
 }
 
 // Tests live in a sibling module so test lines stay out of this file's

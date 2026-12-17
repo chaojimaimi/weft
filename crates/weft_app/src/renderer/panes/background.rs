@@ -334,6 +334,7 @@ impl MetalRenderer {
                         block_action_hovered: None,
                         spinner_phase: -1.0,
                         find_block_highlight: None,
+                        find_block_all: None,
                         palette: pane.terminal.palette(),
                         cache_namespace: pane.pane_session_id,
                         block_diagnose_state: &std::collections::HashMap::new(),

@@ -48,7 +48,9 @@ impl App {
         crate::settings_component::settings_target_at(&scene, x, y)
     }
 
-    pub(super) fn point_inside_settings_box(&self, x: f32, y: f32) -> bool {
+    // v1.20.21: `pub(crate)` — the handler moved to mouse_press/settings.rs
+    // (P1-5 split) and keeps calling this through the same App impl.
+    pub(crate) fn point_inside_settings_box(&self, x: f32, y: f32) -> bool {
         let Some(layout) = self.settings_layout(&[0.0; 6]) else {
             return false;
         };

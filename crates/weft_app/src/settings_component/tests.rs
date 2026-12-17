@@ -6,6 +6,7 @@ use super::*;
 use crate::layout::FooterButtonRects;
 
 const CELL_H: f32 = 20.0;
+const CELL_W: f32 = 9.0;
 
 fn sample_layout() -> SettingsLayout {
     SettingsLayout {
@@ -18,6 +19,7 @@ fn sample_layout() -> SettingsLayout {
         tab_width: CELL_H,
         content_x0: 412.0,
         content_x1: 988.0,
+        cell_w: CELL_W,
         // v1.5.1: content_top is pushed down by the profile toolbar
         // (toolbar at 180-200, form rows start at 200).
         content_top: 200.0,
@@ -136,10 +138,20 @@ fn appearance_adjustment_rows_are_mouse_selectable() {
         CELL_H,
         0,
     );
+    // v1.20.21: row 10 is an adjustable row (Semantic toggle, Bool) — its
+    // center now lands in the ValueZone (adjust target), so the SELECT
+    // contract is asserted on the label side (行其余部分 → 选中, unchanged).
+    let label_x = layout.content_x0 + CELL_W;
+    assert_eq!(
+        settings_target_at(&scene, label_x, layout.content_top + CELL_H * 10.5),
+        Some(SettingsTarget::ContentRow(10)),
+    );
+    // The center click is the NEW value-zone adjust target.
     let content_x = (layout.content_x0 + layout.content_x1) / 2.0;
     assert_eq!(
         settings_target_at(&scene, content_x, layout.content_top + CELL_H * 10.5),
-        Some(SettingsTarget::ContentRow(10)),
+        Some(SettingsTarget::ContentValueZone(10)),
+        "value-zone click → adjust target (Bool: derived toggle)"
     );
 }
 
@@ -464,6 +476,203 @@ fn settings_row_hovered_requires_target_equality_and_yields_to_selection() {
     assert!(!settings_row_hovered(
         Some(SettingsTarget::SidebarCategory(SettingsTab::Terminal)),
         SettingsTarget::SidebarCategory(SettingsTab::Appearance),
+        false
+    ));
+}
+
+// ── v1.20.21: content_row_subzones geometry + sub-target registration ────
+
+use crate::settings_validation::ControlKind;
+
+/// Truth table: the right-edge stepper zone is the last 2 cells of the row,
+/// split into ◀/▶ halves; the value zone is the right half minus the edge
+/// (wide) or including the edge (narrow).
+#[test]
+fn content_row_subzones_geometry_truth_table_wide() {
+    let row = [412.0, 200.0, 988.0, 220.0];
+    let Some(sub) = content_row_subzones(row, ControlKind::Number, false, CELL_W) else {
+        panic!("Number row must host sub-zones");
+    };
+    let zone_w = 2.0 * CELL_W;
+    // ◀ = left half of the right-edge zone.
+    assert_eq!(
+        sub.stepper_dn,
+        [988.0 - zone_w, 200.0, 988.0 - CELL_W, 220.0]
+    );
+    // ▶ = right half.
+    assert_eq!(sub.stepper_up, [988.0 - CELL_W, 200.0, 988.0, 220.0]);
+    // Wide value zone: right half, stepper edge carved out.
+    assert_eq!(sub.value_zone, [700.0, 200.0, 988.0 - zone_w, 220.0]);
+}
+
+/// Narrow board: the stepper zone stays at the right edge INSIDE the value
+/// zone (复审 P3-3) — the value zone extends to the row's right edge.
+#[test]
+fn content_row_subzones_narrow_value_zone_includes_edge() {
+    let row = [412.0, 200.0, 988.0, 220.0];
+    let sub = content_row_subzones(row, ControlKind::Bool, true, CELL_W).expect("Bool row");
+    assert_eq!(
+        sub.value_zone[2], 988.0,
+        "narrow value zone reaches the edge"
+    );
+    // Steppers unchanged by the mode.
+    let wide = content_row_subzones(row, ControlKind::Bool, false, CELL_W).expect("Bool row");
+    assert_eq!(sub.stepper_dn, wide.stepper_dn);
+    assert_eq!(sub.stepper_up, wide.stepper_up);
+}
+
+/// ReadOnly / Action / Pick rows host NO sub-zones.
+#[test]
+fn content_row_subzones_rejects_non_adjustable_kinds() {
+    let row = [412.0, 200.0, 988.0, 220.0];
+    for kind in [
+        ControlKind::ReadOnly,
+        ControlKind::Action,
+        ControlKind::Pick,
+    ] {
+        assert!(
+            content_row_subzones(row, kind, false, CELL_W).is_none(),
+            "{kind:?} rows must not register sub-zones"
+        );
+        assert!(
+            content_row_subzones(row, kind, true, CELL_W).is_none(),
+            "{kind:?} rows must not register sub-zones (narrow)"
+        );
+    }
+    // Every adjustable kind hosts them in both modes.
+    for kind in [ControlKind::Number, ControlKind::Enum, ControlKind::Bool] {
+        for narrow in [false, true] {
+            assert!(
+                content_row_subzones(row, kind, narrow, CELL_W).is_some(),
+                "{kind:?} narrow={narrow} must host sub-zones"
+            );
+        }
+    }
+}
+
+/// Registration-order discriminant (复审 P3-3 / mutation M2): on the narrow
+/// board the row's right edge overlaps the ValueZone; clicking the edge
+/// must resolve to a Stepper (StepperDown on the ◀ half, StepperUp on the
+/// ▶ half), never to the ValueZone or the whole-row select.
+#[test]
+fn narrow_right_edge_click_resolves_to_stepper_not_value_zone() {
+    // Narrow sample: fabricate a narrow content layout by copying the
+    // sample and flipping the visibility flags (the scene builder reads
+    // show_content/show_sidebar for its narrow test).
+    let mut narrow = sample_layout();
+    narrow.show_sidebar = false;
+    narrow.show_content = true;
+    let scene = build_settings_scene(
+        &narrow,
+        &SettingsTab::ALL,
+        SettingsTab::Window,
+        (0, 3, 0),
+        CELL_H,
+        0,
+    );
+    // Row 0 (Window Width, a Number row) spans content_x0..content_x1 at
+    // content_top. Right-edge columns:
+    let row_y = narrow.content_top;
+    let edge_y = row_y + CELL_H / 2.0;
+    let zone_w = 2.0 * CELL_W;
+    let dn_x = narrow.content_x1 - zone_w + 1.0;
+    let up_x = narrow.content_x1 - 1.0;
+    let vz_x = narrow.content_x1 - zone_w - CELL_W; // inside value zone, left of steppers
+    assert_eq!(
+        settings_target_at(&scene, dn_x, edge_y),
+        Some(SettingsTarget::ContentStepperDown(0)),
+        "◀ half hit → StepperDown"
+    );
+    assert_eq!(
+        settings_target_at(&scene, up_x, edge_y),
+        Some(SettingsTarget::ContentStepperUp(0)),
+        "▶ half hit → StepperUp"
+    );
+    assert_eq!(
+        settings_target_at(&scene, vz_x, edge_y),
+        Some(SettingsTarget::ContentValueZone(0)),
+        "value-zone hit (left of the steppers) → ValueZone"
+    );
+}
+
+/// Sub-targets are only registered for ADJUSTABLE rows: a ReadOnly row's
+/// right edge resolves to the whole-row ContentRow select, and Action rows
+/// keep their dedicated targets.
+#[test]
+fn sub_targets_only_registered_for_adjustable_rows() {
+    let mut narrow = sample_layout();
+    narrow.show_sidebar = false;
+    narrow.show_content = true;
+    // Keybindings rows are ReadOnly — no sub targets on any row.
+    let scene = build_settings_scene(
+        &narrow,
+        &SettingsTab::ALL,
+        SettingsTab::Keybindings,
+        (0, 3, 0),
+        CELL_H,
+        0,
+    );
+    let has_sub = scene
+        .hits
+        .iter()
+        .any(|hit| matches!(hit.target, SettingsTarget::ContentStepperDown(_)));
+    assert!(!has_sub, "ReadOnly rows never register steppers");
+    // Window rows are Number — steppers present.
+    let scene = build_settings_scene(
+        &narrow,
+        &SettingsTab::ALL,
+        SettingsTab::Window,
+        (0, 3, 0),
+        CELL_H,
+        0,
+    );
+    assert!(
+        scene
+            .hits
+            .iter()
+            .any(|hit| matches!(hit.target, SettingsTarget::ContentStepperDown(_))),
+        "Number rows register steppers"
+    );
+}
+
+/// Hover semantics: a sub-zone hover keeps the ROW background lit
+/// (settings_row_hovered matches by row component) AND resolves to the
+/// sub overlay (settings_row_hovered_sub).
+#[test]
+fn sub_zone_hover_keeps_row_highlight() {
+    let hovered = Some(SettingsTarget::ContentStepperUp(3));
+    assert!(
+        settings_row_hovered(hovered, SettingsTarget::ContentRow(3), false),
+        "row 3 background must stay lit while its ▶ is hovered"
+    );
+    assert!(
+        !settings_row_hovered(hovered, SettingsTarget::ContentRow(4), false),
+        "other rows stay dark"
+    );
+    assert!(
+        !settings_row_hovered(hovered, SettingsTarget::ContentRow(3), true),
+        "selection still wins over hover"
+    );
+    assert_eq!(
+        settings_row_hovered_sub(hovered, 3),
+        Some(SettingsTarget::ContentStepperUp(3)),
+    );
+    assert_eq!(settings_row_hovered_sub(hovered, 4), None);
+    // Plain row hover unchanged: exact-match for the row target itself.
+    assert!(settings_row_hovered(
+        Some(SettingsTarget::ContentRow(2)),
+        SettingsTarget::ContentRow(2),
+        false
+    ));
+    assert!(!settings_row_hovered(
+        Some(SettingsTarget::ContentRow(2)),
+        SettingsTarget::ContentRow(3),
+        false
+    ));
+    // Theme rows keep the exact-match semantics (no row-component bleed).
+    assert!(!settings_row_hovered(
+        Some(SettingsTarget::Theme(1)),
+        SettingsTarget::Theme(0),
         false
     ));
 }

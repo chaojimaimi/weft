@@ -718,3 +718,260 @@ fn osc52_mode_cycles_through_three_states() {
     );
     assert_eq!(cycled_osc52_mode(Osc52Mode::Off, 0), Osc52Mode::Off);
 }
+
+// ── v1.20.21: row_control_kind drift protection ─────────────────────────
+// The kind table mirrors `adjust_settings_value`'s dispatch + the action
+// targets; these tests pin every arm so a row-model change that forgets the
+// mouse table goes red (settings_validation 惯例: headless truth tables).
+
+use crate::overlay::SettingsTab;
+use crate::settings_validation::{
+    row_control_kind, settings_row_bool_value, value_zone_click_delta, ControlKind,
+};
+
+/// Adjustable arms per tab: every row an `adjust_*_row` function writes must
+/// classify as adjustable (Number/Enum/Bool), or the mouse loses the row.
+#[test]
+fn kind_table_covers_every_adjustable_row() {
+    // Terminal: adjust_terminal_row writes rows 0-3 (numbers) + 4 (recovery
+    // cycle).
+    for row in 0..4 {
+        assert_eq!(
+            row_control_kind(SettingsTab::Terminal, row, 0),
+            ControlKind::Number,
+            "Terminal row {row}"
+        );
+    }
+    assert_eq!(
+        row_control_kind(SettingsTab::Terminal, 4, 0),
+        ControlKind::Enum
+    );
+    // Blocks: adjust_blocks_row writes rows 0-3, all numeric.
+    for row in 0..4 {
+        assert_eq!(
+            row_control_kind(SettingsTab::Blocks, row, 0),
+            ControlKind::Number,
+            "Blocks row {row}"
+        );
+    }
+    // Input: adjust_input_row toggles rows 0-3, cycles row 4.
+    for row in 0..4 {
+        assert_eq!(
+            row_control_kind(SettingsTab::Input, row, 0),
+            ControlKind::Bool,
+            "Input row {row}"
+        );
+    }
+    assert_eq!(
+        row_control_kind(SettingsTab::Input, 4, 0),
+        ControlKind::Enum
+    );
+    // Window: all three rows numeric.
+    for row in 0..3 {
+        assert_eq!(
+            row_control_kind(SettingsTab::Window, row, 0),
+            ControlKind::Number,
+            "Window row {row}"
+        );
+    }
+}
+
+/// Appearance: the theme pick rows (0..theme_count) are Pick, the six
+/// adjustment rows behind the offset carry their kind, and anything past
+/// them is read-only.
+#[test]
+fn kind_table_appearance_theme_offset() {
+    let theme_count = 3;
+    for row in 0..theme_count {
+        assert_eq!(
+            row_control_kind(SettingsTab::Appearance, row, theme_count),
+            ControlKind::Pick,
+            "theme row {row}"
+        );
+    }
+    assert_eq!(
+        row_control_kind(SettingsTab::Appearance, theme_count, theme_count),
+        ControlKind::Enum,
+        "Logo Variant"
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::Appearance, theme_count + 1, theme_count),
+        ControlKind::Enum,
+        "Font family"
+    );
+    for off in 2..5 {
+        assert_eq!(
+            row_control_kind(SettingsTab::Appearance, theme_count + off, theme_count),
+            ControlKind::Number,
+            "numeric adjustment row {off}"
+        );
+    }
+    assert_eq!(
+        row_control_kind(SettingsTab::Appearance, theme_count + 5, theme_count),
+        ControlKind::Bool,
+        "Semantic output toggle"
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::Appearance, theme_count + 6, theme_count),
+        ControlKind::ReadOnly,
+        "past the adjustment rows"
+    );
+}
+
+/// ReadOnly / Action rows never register sub-zones (the headless twin of
+/// the scene's `content_row_subzones → None` contract): Keybindings list,
+/// LocalAi URL + Test Connection, Update status + Check Now, Advanced
+/// placeholders + Import/Export.
+#[test]
+fn read_only_and_action_rows_are_not_adjustable() {
+    assert_eq!(
+        row_control_kind(SettingsTab::Keybindings, 0, 0),
+        ControlKind::ReadOnly
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::Keybindings, 50, 0),
+        ControlKind::ReadOnly,
+        "every keybinding row"
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::LocalAi, 2, 0),
+        ControlKind::ReadOnly,
+        "URL row"
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::LocalAi, 7, 0),
+        ControlKind::Action,
+        "Test Connection"
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::Update, 1, 0),
+        ControlKind::ReadOnly,
+        "status row"
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::Update, 2, 0),
+        ControlKind::Action,
+        "Check Now"
+    );
+    for row in 0..2 {
+        assert_eq!(
+            row_control_kind(SettingsTab::Advanced, row, 0),
+            ControlKind::ReadOnly,
+            "Advanced placeholder row {row}"
+        );
+    }
+    for row in 2..4 {
+        assert_eq!(
+            row_control_kind(SettingsTab::Advanced, row, 0),
+            ControlKind::Action,
+            "Advanced action row {row}"
+        );
+    }
+    // The remaining LocalAi/Advanced adjustable rows (kind spot checks).
+    assert_eq!(
+        row_control_kind(SettingsTab::LocalAi, 0, 0),
+        ControlKind::Bool
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::LocalAi, 1, 0),
+        ControlKind::Enum
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::LocalAi, 3, 0),
+        ControlKind::Number
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::LocalAi, 4, 0),
+        ControlKind::Number
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::LocalAi, 5, 0),
+        ControlKind::Bool
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::LocalAi, 6, 0),
+        ControlKind::Bool
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::Update, 0, 0),
+        ControlKind::Enum
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::Advanced, 4, 0),
+        ControlKind::Bool
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::Advanced, 5, 0),
+        ControlKind::Enum
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::Advanced, 6, 0),
+        ControlKind::Bool
+    );
+    assert_eq!(
+        row_control_kind(SettingsTab::Advanced, 7, 0),
+        ControlKind::Enum
+    );
+}
+
+/// The ValueZone click mapping: Bool rows toggle BOTH ways (on→off via the
+/// derived −1; off→on via +1); Number/Enum rows step +1.
+#[test]
+fn value_zone_click_delta_truth_table() {
+    let mut draft = Config::default();
+    // Bool on → −1 (the M4 discriminant: a fixed +1 would return 1 here).
+    draft.notifications.enabled = true;
+    assert_eq!(
+        value_zone_click_delta(&draft, SettingsTab::Advanced, 4, 0),
+        -1,
+        "Bool on → −1"
+    );
+    draft.notifications.enabled = false;
+    assert_eq!(
+        value_zone_click_delta(&draft, SettingsTab::Advanced, 4, 0),
+        1,
+        "Bool off → +1"
+    );
+    // Number row: neutral +1 regardless of value.
+    assert_eq!(value_zone_click_delta(&draft, SettingsTab::Window, 0, 0), 1);
+    // Enum row: +1 (cycle to the next entry).
+    assert_eq!(value_zone_click_delta(&draft, SettingsTab::Update, 0, 0), 1);
+    // Appearance Bool row rides the theme offset.
+    draft.theme.output = Some(weft_core::config::OutputSemanticConfig {
+        enabled: Some(true),
+        ..Default::default()
+    });
+    assert_eq!(
+        value_zone_click_delta(&draft, SettingsTab::Appearance, 5, 0),
+        -1,
+        "theme_count=0 → adjustment row 5 == semantic toggle"
+    );
+}
+
+/// settings_row_bool_value reads the same rows the kind table calls Bool —
+/// row-model drift between the two tables goes red here.
+#[test]
+fn bool_value_reader_matches_kind_table() {
+    let draft = Config::default();
+    // Kind=Bool rows always answer Some(_).
+    for (tab, row) in [
+        (SettingsTab::Input, 0),
+        (SettingsTab::Input, 1),
+        (SettingsTab::Input, 2),
+        (SettingsTab::Input, 3),
+        (SettingsTab::LocalAi, 0),
+        (SettingsTab::LocalAi, 5),
+        (SettingsTab::LocalAi, 6),
+        (SettingsTab::Advanced, 4),
+        (SettingsTab::Advanced, 6),
+    ] {
+        assert!(
+            settings_row_bool_value(&draft, tab, row, 0).is_some(),
+            "{tab:?} row {row} is Bool → must have a value reader"
+        );
+    }
+    // Non-Bool rows answer None.
+    assert!(settings_row_bool_value(&draft, SettingsTab::Window, 0, 0).is_none());
+    assert!(settings_row_bool_value(&draft, SettingsTab::LocalAi, 2, 0).is_none());
+    assert!(settings_row_bool_value(&draft, SettingsTab::Keybindings, 0, 0).is_none());
+}

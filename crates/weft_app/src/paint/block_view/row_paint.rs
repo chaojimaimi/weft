@@ -66,6 +66,10 @@ pub(super) struct RowPaintCtx<'a> {
     pub(super) selection_painted: [f32; 4],
     pub(super) find_hl_bg: [f32; 4],
     pub(super) find_canvas: FindHighlightCanvas,
+    /// v1.20.21: the all-match canvas (same token color at the 0.20 baseline
+    /// alpha) — every bucketed match draws through it before the current
+    /// match's 0.50 canvas quad.
+    pub(super) find_canvas_all: FindHighlightCanvas,
     // v1.10.26 (FIX_IME_PREEDIT): B-path tracking — written inside the
     // loop, read by the caller's post-loop PREEDIT_DIAG log.
     pub(super) preedit_track: Option<&'a str>,
@@ -81,6 +85,11 @@ pub(super) struct RowPaintCtx<'a> {
     pub(super) block_action_hovered: Option<crate::block_component::BlockHeaderAction>,
     pub(super) spinner_phase: f32,
     pub(super) find_block_highlight: Option<(u64, usize, bool, usize, usize)>,
+    /// v1.20.21: all-match buckets (block_id → [(line, is_command, col, len)])
+    /// — per-row painters do a bucket lookup instead of an O(rows×matches)
+    /// scan over the whole match list.
+    pub(super) find_block_all:
+        Option<&'a crate::paint::overlays::find_draw_state::BlockMatchBuckets>,
     pub(super) tui_cursor: Option<(usize, usize)>,
     pub(super) tui_preedit: Option<(&'a str, Option<(usize, usize)>)>,
     pub(super) live_styled: &'a Option<Arc<StyledOutput>>,
@@ -197,6 +206,9 @@ pub(super) fn paint_command(
                 ctx.clip_bottom,
             );
         }
+        // v1.20.21: all-match pass (0.20 baseline) BEFORE the current match
+        // (0.50) — this block's command-line matches come from the bucket.
+        find::push_command_find_all(ctx, block_id.0, chunks, prefix_chars, lx, cy, ci);
         if let Some(bh) = ctx.find_block_highlight {
             if bh.0 == block_id.0 && bh.2 {
                 let hit_start = bh.3.saturating_sub(prefix_chars);
@@ -502,6 +514,10 @@ pub(super) fn paint_live_command(
                 ctx.clip_bottom,
             );
         }
+        // v1.20.21: all-match pass (0.20 baseline) — live command matches
+        // live under bucket 0 (the live block's id), mirroring the current
+        // match arm below it.
+        find::push_command_find_all(ctx, 0, chunks, prefix_chars, lx, cy, ci);
         if let Some(bh) = ctx.find_block_highlight {
             if bh.2 && bh.0 == 0 {
                 let hit_start = bh.3.saturating_sub(prefix_chars);

@@ -442,6 +442,7 @@ fn build_overlay_stack_groups_carry_params_and_gate_settings() {
         panel_width: 123.0,
         panel_open: true,
         panel_query: "query",
+        panel_query_cursor: 4,
         panel_ime_preedit: "preedit",
         panel_selection: 3,
         panel_hovered_row: None,

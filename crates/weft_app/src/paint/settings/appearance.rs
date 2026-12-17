@@ -168,6 +168,17 @@ impl MetalRenderer {
                     SettingsTarget::ContentRow(row_idx),
                     is_sel,
                 ),
+                // v1.20.21: all six adjustment rows are adjustable (the
+                // theme pick rows above are not — they never reach this
+                // loop). The kind table takes the same theme offset the
+                // scene used at registration.
+                crate::settings_validation::row_control_kind(
+                    crate::overlay::SettingsTab::Appearance,
+                    row_idx,
+                    theme_count,
+                ),
+                s.is_narrow,
+                crate::settings_component::settings_row_hovered_sub(s.hovered, row_idx),
                 content_x0,
                 content_x1,
                 value_x,

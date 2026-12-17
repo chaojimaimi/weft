@@ -89,6 +89,7 @@ mod palette_state;
 mod pane;
 mod panel_component;
 mod panel_controller;
+mod panel_query;
 mod panel_scrollbar;
 mod path_scan;
 mod performance_probe;
@@ -137,7 +138,6 @@ use macos_system::{
     set_dock_icon, system_appearance_is_dark, system_increase_contrast, system_reduce_motion,
 };
 use macos_window::configure_titlebar;
-use paint::overlays::FindDrawState;
 use paint::tab_bar::TabBarDrawState;
 use paint::ui_helpers::block_matches_query;
 use palette_state::{

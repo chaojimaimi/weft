@@ -78,6 +78,14 @@ impl MetalRenderer {
                     crate::settings_component::SettingsTarget::ContentRow(i),
                     is_sel,
                 ),
+                // v1.20.21: rows 4-7 adjustable (toggle/cycle); rows 0-3 not.
+                crate::settings_validation::row_control_kind(
+                    crate::overlay::SettingsTab::Advanced,
+                    i,
+                    0,
+                ),
+                s.is_narrow,
+                crate::settings_component::settings_row_hovered_sub(s.hovered, i),
                 content_x0,
                 content_x1,
                 value_x,

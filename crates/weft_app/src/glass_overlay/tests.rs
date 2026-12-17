@@ -631,6 +631,7 @@ mod surface_cuts {
             filtered_cache: &cache,
             width_px: 260.0,
             query: "",
+            query_cursor: 0,
             selection: 0,
             hovered_row: None,
             expanded_id: None,

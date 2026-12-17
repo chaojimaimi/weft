@@ -47,6 +47,7 @@ pub fn build_overlay_stack<'a>(
                 blocks: terminal.block_tracker().blocks(),
                 width_px: panel.panel_width,
                 query: panel.panel_query,
+                query_cursor: panel.panel_query_cursor,
                 panel_ime_preedit: panel.panel_ime_preedit,
                 selection: panel.panel_selection,
                 hovered_row: panel.panel_hovered_row,

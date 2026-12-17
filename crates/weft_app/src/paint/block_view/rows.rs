@@ -145,6 +145,7 @@ impl MetalRenderer {
             block_action_hovered: _,
             spinner_phase: _,
             find_block_highlight: _,
+            find_block_all: _,
             palette: _,
             cache_namespace,
             block_diagnose_state,
