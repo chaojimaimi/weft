@@ -470,6 +470,10 @@ pub(crate) fn install_zoom_override_hook(window: &winit::window::Window) {
 /// NSExceptions -- a foreign unwind escaping an extern "C" IMP aborts the
 /// process before catch_unwind could see it. Either failure degrades to a
 /// logged skip / system super forward, never an abort.
+///
+/// SAFETY: 注入 IMP 契约——`this` 是 `zoom:` 被挂上的活 winit NSWindow，
+/// `sender` 为 AppKit 传入（程序化 zoom 为 nil，见 zoom_imp_objc 的遥测）；
+/// body 的全部 ObjC 工作都在双层守卫内（见 thrown/fallback 处 SAFETY 注）。
 unsafe extern "C" fn zoom_imp(
     this: *mut objc2::runtime::AnyObject,
     _cmd: objc2::runtime::Sel,
@@ -482,6 +486,8 @@ unsafe extern "C" fn zoom_imp(
         // unwind through its extern "C" trampoline aborts before this
         // IMP's catch_unwind could see it) -- the inner catch_unwind
         // takes panics; the outer only ever sees NSExceptions.
+        // SAFETY: exception::catch 只兜 ObjC NSException（F1 契约）；段体
+        // zoom_imp_objc 的裸消息论证见其 fn doc 与段内 SAFETY 注。
         let forwarded = std::cell::Cell::new(false);
         let thrown = unsafe {
             objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
@@ -504,6 +510,8 @@ unsafe extern "C" fn zoom_imp(
             // runs right after an ObjC throw -- the highest
             // foreign-unwind-risk moment -- so it keeps its own
             // exception::catch (dock_progress badge-fallback convention).
+            // SAFETY: super 转发用同一对活 window/sender（zoom_imp 契约），
+            // super(...) 从 NSWindow 起查找不会重入注入的 IMP。
             if !forwarded.get() {
                 let fallback = unsafe {
                     objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
@@ -525,6 +533,9 @@ unsafe extern "C" fn zoom_imp(
 /// WinitWindow's superclass), the closest "what the system would have done".
 /// Used by the degenerate paths of `zoom_imp_objc` AND after a caught
 /// NSException in `zoom_imp`.
+///
+/// SAFETY: `this` 是活 winit NSWindow、`sender` 是 zoom_imp 转发的原参数；
+/// `super(this, NSWindow::class())` 从超类起查找，不会重入注入的 IMP。
 unsafe fn zoom_imp_forward_super(
     this: *mut objc2::runtime::AnyObject,
     sender: *mut objc2::runtime::AnyObject,
@@ -542,6 +553,10 @@ unsafe fn zoom_imp_forward_super(
 /// decision and the anim writes. Every failure mode must stay inside the
 /// guards in `zoom_imp` (Rust panic -> catch_unwind; NSException ->
 /// exception::catch).
+///
+/// SAFETY: `this` 是活 winit NSWindow、`sender` 可为 nil（程序化 zoom）；
+/// 下方每条裸消息都是这两个对象（或其 null-check 过的 screen）上的 plain
+/// NSWindow/NSScreen getter 或 super 转发（段内各 SAFETY 注）。
 unsafe fn zoom_imp_objc(
     this: *mut objc2::runtime::AnyObject,
     sender: *mut objc2::runtime::AnyObject,
@@ -560,6 +575,8 @@ unsafe fn zoom_imp_objc(
         if name.is_null() {
             "unknown".to_string()
         } else {
+            // SAFETY: `name` 是运行时刚返回的非空类名指针，指向进程生命期
+            // 存活的 class 对象内部；只在本作用域内读取。
             unsafe { std::ffi::CStr::from_ptr(name) }
                 .to_string_lossy()
                 .into_owned()
@@ -597,9 +614,13 @@ unsafe fn zoom_imp_objc(
         zoom_imp_forward_super(this, sender);
         return;
     }
+    // SAFETY: `screen` 是上一条 [this screen] 取得并 null-check 的活
+    // NSScreen；visibleFrame 是 plain NSScreen getter（by value）。
     let vis: objc2_foundation::NSRect = unsafe { msg_send![screen, visibleFrame] };
     // The winit flip needs the primary display height; without it the
     // animation could aim at a mirrored Y -- degrade to the system zoom.
+    // SAFETY: primary_screen_height 只做 NSScreen 类对象上的 plain getter
+    // （见其段内 SAFETY 注），不触碰 window 状态。
     let Some(main_h) = (unsafe { primary_screen_height() }) else {
         forwarded.set(true);
         zoom_imp_forward_super(this, sender);

@@ -30,8 +30,11 @@ pub(crate) fn window_in_live_resize(window: &Window) -> bool {
         return false; // Not macOS — nothing to query.
     };
     // The raw handle's ns_view is a live NSView for the window's lifetime
-    // (winit owns it); only `window()`/`inLiveResize` are invoked on it.
+    // (winit owns it, `window` outlives the call); only `window()`/
+    // `inLiveResize` are invoked on it below.
     let ns_view: *mut objc2::runtime::AnyObject = appkit.ns_view.as_ptr().cast();
+    // SAFETY: ns_view is the live winit-owned view argued above; the body
+    // only reads [view window] and inLiveResize on it (getter reads).
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         let view: &NSView = &*ns_view.cast();
         // `[view window]` is unretained; the typed `NSView::window()` returns
@@ -58,6 +61,10 @@ pub(crate) fn window_in_live_resize(window: &Window) -> bool {
 /// tab-to-reorder from ever seeing pointer movement. The tab-bar controller
 /// still calls `drag_window()` explicitly for empty titlebar regions, so
 /// background-to-drag-window behavior is preserved.
+///
+/// SAFETY: IMP 回调签名——`_self`/`_cmd` 是运行时传入的参数且从不解引用；
+/// 函数体只返回常量 NO（AppKit 以 "B@:" 编码调用，见 configure_titlebar
+/// 的注册处）。
 unsafe extern "C" fn mouse_down_can_move_window(
     _self: *mut objc2::runtime::AnyObject,
     _cmd: objc2::runtime::Sel,
@@ -66,6 +73,10 @@ unsafe extern "C" fn mouse_down_can_move_window(
 }
 
 /// Attach a Metal layer to the winit window's NSView.
+///
+/// SAFETY: 调用方约束 = `layer` 是活的 CAMetalLayer、`window` 是活的
+/// winit Window 且在主线程（constructor.rs 创建序保证）；body 只在
+/// catch_unwind 内对这两个对象调四个属性 setter。
 pub(crate) unsafe fn attach_layer_to_nsview(layer: &MetalLayer, window: &Window, scale: f64) {
     let handle = window.window_handle().expect("Failed to get window handle");
     let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
@@ -80,6 +91,9 @@ pub(crate) unsafe fn attach_layer_to_nsview(layer: &MetalLayer, window: &Window,
     // degrade (window renders without a Metal layer), not abort the process.
     // The `expect`/`panic!` above are programming errors and stay outside
     // the guard so they still propagate normally.
+    // SAFETY: ns_view 是活 winit view（doc 的调用方约束）、layer_ptr 是
+    // metal-rs 创建的活 CAMetalLayer；四个消息都是属性 setter，参数类型
+    // 与选择器匹配（bool/f64/指针）。
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         let _: () = msg_send![ns_view, setWantsLayer: true]; // best-effort: void 返回绑定，panic 由下方 unwrap_or_else 记 error
         let _: () = msg_send![ns_view, setLayer: layer_ptr]; // best-effort: 同上
@@ -118,6 +132,9 @@ pub(crate) fn configure_titlebar(window: &Window) {
     // Wrap in catch_unwind as a belt-and-suspenders guard against any ObjC
     // runtime assertion (matching the set_dock_icon defensive pattern), even
     // though these typed setters are nominally safe.
+    // SAFETY: body 只触碰 retain 的 winit NSView、其 NSWindow（经
+    // ns_window_of）与 typed NSWindow setter，以及下方有独立 SAFETY 注的
+    // class_replaceMethod IMP 覆写。
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         // best-effort: panic 由尾部 map_err 记 warn。
         let raw = match window.window_handle() {
@@ -167,12 +184,16 @@ pub(crate) fn configure_titlebar(window: &Window) {
         let view_class =
             objc2::ffi::object_getClass(&*ns_view as *const NSView as *mut _) as *mut _;
         let sel = objc2::sel!(mouseDownCanMoveWindow);
+        // SAFETY (类型标注): 该类型是替换 IMP 的 Rust 签名，必须与下方
+        // class_replaceMethod 注册的 "B@:" 编码一致（BOOL 返回，id self，
+        // SEL _cmd）——与 mouse_down_can_move_window 的签名逐项匹配。
         let imp: unsafe extern "C" fn(
             *mut objc2::runtime::AnyObject,
             objc2::runtime::Sel,
         ) -> objc2::runtime::Bool = mouse_down_can_move_window;
-        // IMP is `Option<unsafe extern "C" fn()>` — transmute the typed
-        // function pointer to the untyped form expected by the runtime.
+        // SAFETY: IMP 是 `Option<unsafe extern "C" fn()>` —— 把 typed 函数
+        // 指针 transmute 成运行时要求的 untyped 形式，对 ObjC 调用约定是
+        // sound 的（两者都是非空 fn 指针；macos_zoom 的 hook 同款）。
         let imp_raw: unsafe extern "C" fn() = std::mem::transmute(imp);
         // Type encoding: "B@:" = BOOL return, id self, SEL _cmd
         let types = b"B@:\0";
@@ -187,6 +208,10 @@ pub(crate) fn configure_titlebar(window: &Window) {
 }
 
 /// Helper: get the NSWindow owning an NSView (`[view window]`), retained.
+///
+/// SAFETY: 调用方约束 = `view` 是活的主线程 NSView（所有调用点传 winit
+/// window handle retain 出的 view）。body 只发一条 [view window]（NSView
+/// 属性 getter，catch_unwind 内），null 检查后才用。
 pub(crate) unsafe fn ns_window_of(
     view: &objc2_app_kit::NSView,
 ) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
@@ -197,6 +222,8 @@ pub(crate) unsafe fn ns_window_of(
     // (configure_titlebar / set_window_opaque already catch_unwind around
     // their own bodies, but ui_events.rs calls this helper bare). Nested
     // catch is redundant but harmless; a panic degrades to "no window".
+    // SAFETY: `view` 是活 NSView 引用（doc 的调用方约束）；[view window]
+    // 是 plain 属性 getter，返回值 null 检查后才用。
     let ptr: *mut AnyObject =
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
             msg_send![view, window]
@@ -219,14 +246,16 @@ pub(crate) unsafe fn ns_window_of(
 /// Toggle the CAMetalLayer's `opaque` flag. A non-opaque layer lets a
 /// transparent NSWindow show the desktop through alpha-scaled cell backgrounds.
 ///
-/// # Safety
-/// `layer` must be a live `CAMetalLayer` (or subclass). `setOpaque:` is the
-/// `CALayer` property setter, so the selector is valid.
+/// SAFETY: `layer` must be a live `CAMetalLayer` (or subclass). `setOpaque:`
+/// is the `CALayer` property setter, so the selector is valid. 调用方约束 =
+/// 主线程（constructor/runtime 调用点）。
 pub(crate) unsafe fn set_layer_opaque(layer: &MetalLayer, opaque: bool) {
     let layer_ptr: *mut objc2::runtime::AnyObject =
         (&**layer) as *const _ as *mut objc2::runtime::AnyObject;
     // VULN-005: an ObjC assertion in setOpaque: must not abort the app —
     // worst case the layer keeps its previous opacity.
+    // SAFETY: layer_ptr 就是 doc 所述的活 CAMetalLayer；setOpaque: 是 plain
+    // 属性 setter，参数 bool。
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         let _: () = msg_send![layer_ptr, setOpaque: opaque]; // best-effort: void 返回绑定，panic 由下方 unwrap_or_else 记 error
     }))
@@ -262,6 +291,9 @@ pub(crate) fn set_window_opaque(window: &Window, opaque: bool) -> bool {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     // Belt-and-suspenders: any ObjC runtime assertion should not abort weft.
+    // SAFETY: body 只触碰 retain 的 winit NSView 与其活 NSWindow（经
+    // ns_window_of）及 typed NSWindow setter；panic → false = “未应用”，
+    // 调用方保留旧透明度。
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         let raw = match window.window_handle() {
             Ok(h) => h.as_raw(),
@@ -338,6 +370,8 @@ pub(crate) fn double_click_action_from_pref(value: Option<&str>) -> DoubleClickT
 /// value, non-UTF8, ObjC panic) degrades to the macOS default `Zoom`,
 /// matching `system_appearance_is_dark`'s guarded-unwind convention.
 pub(crate) fn double_click_titlebar_action() -> DoubleClickTitlebarAction {
+    // SAFETY: read_double_click_pref_raw 的 SAFETY 注（null-guard 链 + UTF8String
+    // 生存期）覆盖其全部消息；本 wrapper 只叠加 panic → Zoom 默认的降级。
     let raw: Option<String> = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         read_double_click_pref_raw()
     }))
@@ -348,11 +382,9 @@ pub(crate) fn double_click_titlebar_action() -> DoubleClickTitlebarAction {
     double_click_action_from_pref(raw.as_deref())
 }
 
-/// SAFETY: main-thread NSUserDefaults query via class lookup + `msg_send!`;
-/// every pointer is null-checked before it is messaged, and `UTF8String`'s
-/// returned pointer is only read through `CStr::from_ptr` while the string
-/// object is still alive in this scope (same shape as
-/// `macos_system::system_appearance_is_dark`).
+/// SAFETY: main-thread NSUserDefaults query — every pointer is null-checked
+/// before it is messaged, and `UTF8String`'s pointer is only read through
+/// `CStr::from_ptr` while the string object is alive in this scope.
 unsafe fn read_double_click_pref_raw() -> Option<String> {
     use objc2::runtime::AnyObject;
 
@@ -368,12 +400,12 @@ unsafe fn read_double_click_pref_raw() -> Option<String> {
         return None;
     }
     let c_key = std::ffi::CString::new("AppleActionOnDoubleClick").ok()?;
-    // SAFETY: `stringWithUTF8String` on the NSString class with a valid
-    // C string pointer.
     let str_cls = objc2::ffi::objc_getClass(c"NSString".as_ptr());
     if str_cls.is_null() {
         return None;
     }
+    // SAFETY: `stringWithUTF8String` on the looked-up (non-null) NSString
+    // class with a valid NUL-terminated C string (`CString` above).
     let key_ns: *mut AnyObject =
         unsafe { msg_send![str_cls as *const AnyObject, stringWithUTF8String: c_key.as_ptr()] };
     if key_ns.is_null() {

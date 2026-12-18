@@ -38,7 +38,14 @@ fn guarded_unwind<T>(action: &str, default: T, f: impl FnOnce() -> T) -> T {
 /// the panic fallback (previously `false`/light). Legal nil `stringForKey:`
 /// stays Light. The wrapper resolves pointers with null-guards (a nil
 /// receiver is never messaged) and hands them to the pure function.
+///
+/// SAFETY: body 只对 objc_getClass / class 方法取得的、逐个 null-guard 的
+/// 指针发消息（见块内注释）；调用方约束 = 主线程事件循环（app_runtime/
+/// config_controller 的 poll 路径）；guarded_unwind 兜 ObjC 异常。
 pub(super) unsafe fn system_appearance_is_dark() -> bool {
+    // SAFETY: 每个接收者发消息前都 null-guard（defaults_cls/str_cls 门两处
+    // class 消息，defaults/key_ns 门 stringForKey:）；stringWithUTF8String
+    // 收到合法 NUL 结尾的 CString；指针全部来自活框架类的 class 方法。
     guarded_unwind("system_appearance_is_dark", true, || unsafe {
         use crate::macos_appearance::appearance_from_parts;
         let defaults_cls = objc2::ffi::objc_getClass(c"NSUserDefaults".as_ptr());
@@ -68,7 +75,14 @@ pub(super) unsafe fn system_appearance_is_dark() -> bool {
 /// Display → Reduce Motion. When true, the running-command spinner uses a
 /// static `●` instead of the animated braille glyphs. Polled at 1Hz alongside
 /// `system_appearance_is_dark` (see `poll_system_appearance`).
+///
+/// SAFETY: body 只对 objc_getClass 取得的类对象（null-guard）与
+/// sharedWorkspace 单例（null-guard）发消息，两个选择器都是 NSWorkspace
+/// 文档化的属性 getter；调用方约束 = 主线程事件循环 1Hz poll。
 pub(super) unsafe fn system_reduce_motion() -> bool {
+    // SAFETY: workspace_cls null-guard 后才发 sharedWorkspace；shared
+    // null-guard 后才发 accessibilityDisplayShouldReduceMotion（plain
+    // bool getter）。
     guarded_unwind("system_reduce_motion", false, || unsafe {
         let workspace_cls = objc2::ffi::objc_getClass(c"NSWorkspace".as_ptr());
         if workspace_cls.is_null() {
@@ -89,7 +103,12 @@ pub(super) unsafe fn system_reduce_motion() -> bool {
 /// selection highlights and focus rings so state is perceivable without
 /// relying on subtle color differences. Polled at 1Hz alongside
 /// `system_appearance_is_dark` (see `poll_system_appearance`).
+///
+/// SAFETY: 同 system_reduce_motion——null-guard 的类对象/单例链 +
+/// NSWorkspace 文档化的 bool getter；调用方 = 主线程事件循环。
 pub(super) unsafe fn system_increase_contrast() -> bool {
+    // SAFETY: workspace_cls null-guard 后发 sharedWorkspace；shared
+    // null-guard 后发 accessibilityDisplayShouldIncreaseContrast。
     guarded_unwind("system_increase_contrast", false, || unsafe {
         let workspace_cls = objc2::ffi::objc_getClass(c"NSWorkspace".as_ptr());
         if workspace_cls.is_null() {
@@ -107,6 +126,9 @@ pub(super) unsafe fn system_increase_contrast() -> bool {
 /// Copy text to macOS system clipboard using NSPasteboard. v1.11.0 (M5):
 /// panic → log + drop; `guarded_unwind`.
 pub(super) fn clipboard_copy(text: &str) {
+    // SAFETY: null-guard 链（类对象 → generalPasteboard 单例 → value_ns/
+    // type_ns）；CString 提供 NUL 结尾合法 C 串；clearContents/setString:
+    // forType: 是文档化方法，返回按 arm64 type code 绑定（见行内注释）。
     guarded_unwind("clipboard_copy", (), || unsafe {
         let pb_cls = objc2::ffi::objc_getClass(c"NSPasteboard".as_ptr());
         let str_cls = objc2::ffi::objc_getClass(c"NSString".as_ptr());
@@ -149,6 +171,9 @@ pub(super) fn clipboard_copy(text: &str) {
 ///
 /// v1.11.0 (M5, AUDIT_v1.10.39): panic → log + `None`; `guarded_unwind`.
 pub(super) fn clipboard_paste() -> Option<String> {
+    // SAFETY: null-guard 链（类对象 → generalPasteboard → stringForType: →
+    // UTF8String，每步合法 nil 即早退）；UTF8String 指针只在 ns_string 存活
+    // 的本作用域内经 CStr::from_ptr 读取（read_double_click_pref_raw 同形）。
     guarded_unwind("clipboard_paste", None, || unsafe {
         let pb_cls = objc2::ffi::objc_getClass(c"NSPasteboard".as_ptr());
         let str_cls = objc2::ffi::objc_getClass(c"NSString".as_ptr());
@@ -320,6 +345,10 @@ fn should_use_bundle_dock_icon(
 /// On failure (not on main thread, image decode, ObjC call), this is a
 /// no-op: the Dock keeps whatever icon it currently has. Safe to call
 /// repeatedly.
+///
+/// SAFETY: body 只用 typed objc2-app-kit API（NSApplication/NSImage/NSData）；
+/// MainThreadMarker::new() 主线程门（非主线程早退），guarded_unwind 兜
+/// ObjC 异常。unsafe 标记是 ObjC helper 惯例。
 pub(super) unsafe fn set_dock_icon(variant: weft_core::config::LogoVariant) {
     use objc2::ClassType;
     use objc2_app_kit::{NSApplication, NSImage};
@@ -333,6 +362,9 @@ pub(super) unsafe fn set_dock_icon(variant: weft_core::config::LogoVariant) {
         return;
     };
 
+    // SAFETY: mtm（主线程）门 sharedApplication；icon_bytes 是 include_bytes!
+    // 静态数据（进程生命周期有效）；dataWithBytes_length/NSImage::initWithData
+    // 是 typed 构造器，setApplicationIconImage 是 typed NSApplication setter。
     guarded_unwind("set_dock_icon", (), || unsafe {
         let app = NSApplication::sharedApplication(mtm);
         if std::env::current_exe()

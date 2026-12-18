@@ -94,6 +94,9 @@ declare_class!(
     struct WeftMenuTarget;
 
     unsafe impl ClassType for WeftMenuTarget {
+        // SAFETY: declare_class 契约——上方声明的全新 NSObject 子类（唯一
+        // NAME、无 ivars），MainThreadOnly 与超类一致；该 impl 仅由
+        // declare_class 针对这一 struct/super 配对写出。
         type Super = NSObject;
         type Mutability = mutability::MainThreadOnly;
         const NAME: &'static str = "WeftMenuTarget";
@@ -103,8 +106,12 @@ declare_class!(
         type Ivars = ();
     }
 
+    // SAFETY: WeftMenuTarget 是上方声明的 NSObject 子类；NSObjectProtocol 的
+    // 方法全部原样继承，空 impl 即 declare_class 许可的标准形态。
     unsafe impl NSObjectProtocol for WeftMenuTarget {}
 
+    // SAFETY: 下方每个 #[method] 都是本类新增的 selector（weftAction:/
+    // weftQuit:），Rust 签名与 ObjC action 签名一致（void 返回，id sender）。
     unsafe impl WeftMenuTarget {
         /// The single selector all weft menu items use. Reads the sender's
         /// `tag` (= `Action as isize`) and forwards it as `MenuAction`.
@@ -114,6 +121,9 @@ declare_class!(
             // catch_unwind-guarded — a panic escaping into AppKit's dispatch
             // is a nounwind abort (see set_dock_icon lesson).
             let dispatched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                // SAFETY: `sender` 是 AppKit 回调传入的活 NSMenuItem（本类
+                // 所有菜单项的 action 目标）；tag 是 plain NSMenuItem getter，
+                // 读回 action_item 写入的同一个 isize。
                 let tag: isize = unsafe { msg_send![sender, tag] };
                 if let Some(action) = action_from_isize(tag) {
                     if let Some(proxy) = MENU_PROXY.get() {
@@ -151,6 +161,9 @@ declare_class!(
 
 impl WeftMenuTarget {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        // SAFETY: 标准 declare_class 构造——MainThreadMarker 门控的类上
+        // alloc()，set_ivars 与 DeclaredClass 的 Ivars = () 一致，init 是
+        // 指定初始化器；msg_send_id! 把结果 retain 成 Retained<Self>。
         unsafe { msg_send_id![super(mtm.alloc().set_ivars(())), init] }
     }
 }
@@ -407,6 +420,9 @@ fn build_app_menu(mtm: MainThreadMarker, target: &WeftMenuTarget) -> Retained<NS
         ns_string!(""),
     ));
     menu.addItem(&NSMenuItem::separatorItem(mtm));
+    // SAFETY: mtm.alloc() 在主线程新建 NSMenuItem；initWithTitle:action:
+    // keyEquivalent 是指定初始化器——标题合法、weftQuit: 是 WeftMenuTarget
+    // 上声明的 selector、key equivalent 是合法字符串。
     let quit = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
             mtm.alloc(),
@@ -415,11 +431,17 @@ fn build_app_menu(mtm: MainThreadMarker, target: &WeftMenuTarget) -> Retained<NS
             ns_string!("q"),
         )
     };
+    // SAFETY: typed NSMenuItem setter，目标是上方创建并仍由本作用域持有的
+    // 活 target（NSMenuItem 弱引用 target，install 末尾 mem::forget 保活）。
     unsafe { quit.setTarget(Some(target)) };
     menu.addItem(&quit);
     // Register the Services submenu so macOS populates it with services.
     let app = NSApplication::sharedApplication(mtm);
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        // SAFETY: `app` 是主线程 sharedApplication，services_menu 是上方
+        // 建好的活 NSMenu；setServicesMenu 是 plain NSApplication 属性
+        // setter。catch_unwind 遵循项目 ObjC 规则（panic 仅丢装饰性
+        // Services 菜单）。
         // best-effort: panic 仅丢 Services 子菜单（装饰性 UI），无日志分支必要。
         app.setServicesMenu(Some(&services_menu));
     }));
@@ -436,6 +458,8 @@ fn action_item(
     title: &NSString,
     action: Action,
 ) -> Retained<NSMenuItem> {
+    // SAFETY: mtm.alloc() 在主线程新建 NSMenuItem；指定初始化器收到合法
+    // 标题、WeftMenuTarget 上声明的 weftAction: selector 与空 key equivalent。
     let mi = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
             mtm.alloc(),
@@ -444,6 +468,8 @@ fn action_item(
             ns_string!(""),
         )
     };
+    // SAFETY: 对刚初始化完成的 item 调 typed setter——target 是活 menu
+    // target，tag 按 NSMenuItem.tag 的 isize 约定写入。
     unsafe {
         mi.setTarget(Some(target));
         mi.setTag(action_to_isize(action));
@@ -463,6 +489,8 @@ fn stock_item(
     action: Option<Sel>,
     key: &NSString,
 ) -> Retained<NSMenuItem> {
+    // SAFETY: mtm.alloc() 在主线程新建 NSMenuItem；指定初始化器——`action`
+    // 是系统 stock selector（响应链分发）或 None，两者对 NSMenuItem 都合法。
     unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), title, action, key) }
 }
 
@@ -475,11 +503,15 @@ fn add_submenu(
     items: &[Retained<NSMenuItem>],
 ) {
     let sub = NSMenu::new(mtm);
+    // SAFETY: 对上方 NSMenu::new(mtm) 建好的活菜单调 typed setter；title
+    // 是调用方持有的活 NSString。
     unsafe { sub.setTitle(title) };
     for it in items {
         sub.addItem(it);
     }
     let parent_item = NSMenuItem::new(mtm);
+    // SAFETY: 对 NSMenuItem::new(mtm) 建好的活 item 调 typed setter；title
+    // 同上。
     unsafe { parent_item.setTitle(title) };
     parent_item.setSubmenu(Some(&sub));
     parent.addItem(&parent_item);

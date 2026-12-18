@@ -183,6 +183,9 @@ fn apply_appearance(handles: &GlassHandles, is_dark: bool) {
     use objc2_app_kit::{
         NSAppearance, NSAppearanceName, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     };
+    // SAFETY: handles.glass/overlay 是 install_glass 建立的活主线程 Retained
+    // view，appearance 是 appearanceNamed 返回的活对象；setAppearance: 是
+    // NSView 属性 setter（两接收者都合法）。外层 catch_unwind 遵循项目规则。
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         // 纯函数名字面量 → typed static 一一对应（字面量漂移会被
         // appearance_name_follows_theme_darkness 单测抓住）。
@@ -215,6 +218,10 @@ declare_class!(
     struct GlassEffectView;
 
     unsafe impl ClassType for GlassEffectView {
+        // SAFETY: declare_class contract — fresh subclass of NSVisualEffectView
+        // declared above with a unique NAME and no ivars; MainThreadOnly
+        // mutability matches the superclass; this impl is only written by
+        // declare_class for exactly that struct/super pairing.
         type Super = NSVisualEffectView;
         type Mutability = mutability::MainThreadOnly;
         const NAME: &'static str = "WeftGlassEffectView";
@@ -223,6 +230,10 @@ declare_class!(
     impl DeclaredClass for GlassEffectView {}
 
     unsafe impl GlassEffectView {
+        // SAFETY: each #[method] selector exists on the receiver chain —
+        // hitTest:/isAccessibilityElement are NSView methods inherited via
+        // the NSVisualEffectView super — and the Rust signatures match the
+        // ObjC types (NSPoint in / Option<Retained<NSView>> out; Bool out).
         #[method_id(hitTest:)]
         fn hit_test(&self, _point: NSPoint) -> Option<Retained<NSView>> {
             None
@@ -242,6 +253,10 @@ declare_class!(
     struct GlassOverlayView;
 
     unsafe impl ClassType for GlassOverlayView {
+        // SAFETY: declare_class contract — fresh subclass of NSView declared
+        // above with a unique NAME and no ivars; MainThreadOnly mutability
+        // matches the superclass; same pairing guarantee as the
+        // GlassEffectView impl above.
         type Super = NSView;
         type Mutability = mutability::MainThreadOnly;
         const NAME: &'static str = "WeftGlassOverlayView";
@@ -250,6 +265,9 @@ declare_class!(
     impl DeclaredClass for GlassOverlayView {}
 
     unsafe impl GlassOverlayView {
+        // SAFETY: same selector/signature argument as the GlassEffectView
+        // impl — hitTest:/isAccessibilityElement exist directly on the NSView
+        // super and the Rust signatures match the ObjC types.
         #[method_id(hitTest:)]
         fn hit_test(&self, _point: NSPoint) -> Option<Retained<NSView>> {
             None
@@ -305,6 +323,9 @@ pub(crate) fn tier_radius_pt(tier: GlassTier) -> f64 {
 /// 的对象指针，见 install_glass 注释），catch_unwind 兜底——ObjC panic 只
 /// 降级圆角（半径保持旧值），不崩帧。
 fn apply_tier_radius(handles: &GlassHandles, radius: f64) {
+    // SAFETY: handles.glass 活（install_glass 建），其 layer getter 返回
+    // null-check 后用；overlay_layer 为 repr(transparent) MetalLayer，
+    // &*layer 引用值即对象指针（SIGTRAP 注）；setCornerRadius: plain setter。
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         let glass_layer: *mut objc2::runtime::AnyObject = msg_send![&*handles.glass, layer];
         if !glass_layer.is_null() {
@@ -339,6 +360,10 @@ fn glass_frame(
 
 /// contentView 本地 frame → themeFrame 坐标系（contentView 在 themeFrame
 /// 中的偏移；scratch `demo_container_frame_in_theme` 移植）。
+///
+/// SAFETY: 调用方约束 = 传入活的主线程 NSWindow（唯一调用点传
+/// `handles.glass.window()`，sync 路径）；body 只在该 window 上调 typed
+/// objc2-app-kit getter，unsafe 标记是 ObjC helper 惯例（macos_window.rs）。
 unsafe fn glass_frame_in_theme(
     window: &NSWindow,
     rect_phys: [f64; 4],
@@ -379,8 +404,17 @@ pub(crate) fn install_glass(
     let winit::raw_window_handle::RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
         return None;
     };
+    // SAFETY: appkit.ns_view 是活 winit-owned content NSView（窗口生命期有
+    // 效，调用不越其界）；retain 活对象 sound（install_zoom_sequence_hook
+    // precedent），null → `?` → install 降级 None（Metal 回退）。
     let ns_view = unsafe { Retained::retain(appkit.ns_view.as_ptr().cast::<NSView>()) }?;
     let mtm = MainThreadMarker::new()?;
+    // 闭包内只触碰本作用域建立/retain 的对象——retain 的 winit NSView、其
+    // window/contentView/theme_frame（活主线程 AppKit 状态）、两个新建 view
+    // 与 MetalLayer；裸消息是 alloc/initWithFrame 与属性 setter。
+    // SAFETY: 上述对象全部在主线程（上方 MainThreadMarker）建立或 retain，
+    // 生命期覆盖闭包体；外层 catch_unwind 兜 ObjC 异常 → None → 回退
+    // Metal 绘制（回退开关）。
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         let ns_window = ns_view.window()?;
         let content = ns_window.contentView()?;
@@ -488,6 +522,9 @@ pub(crate) fn sync_glass(
     // 帧位置与内容域错位（拉伸/越顶）。展开后 margin 归零：钳制后的
     // 玻璃域就是最终几何，不再二次外扩。
     let expanded = expand_glass_rect(rect_phys, tier, bounds);
+    // SAFETY: glass_frame_in_theme（见其 SAFETY 注）只对 handles.glass 持
+    // 有的活 view 的 window 调 typed getter；ObjC panic 由外层 catch_unwind
+    // 降级为 None（调用方保持上一帧）。
     let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         let window = handles.glass.window()?;
         glass_frame_in_theme(&window, expanded.map(f64::from), 0.0)
@@ -533,6 +570,9 @@ pub(crate) fn sync_glass(
     if rect_changed || scale_changed {
         // 安装即落最终 frame 铁律：plain setFrame，不走 autoresizing。
         // （探针证据：autoresizing 收缩后行序颠倒。）
+        // SAFETY: handles.glass / handles.overlay 是 install_glass 用
+        // MainThreadMarker 建立并 retain 的活 view（主线程独占），本函数
+        // 只在 redraw 路径调用；setFrame: 是 NSView 的几何 setter。
         unsafe {
             handles.glass.setFrame(frame);
             handles.overlay.setFrame(frame);
@@ -553,6 +593,8 @@ pub(crate) fn sync_glass(
         handles.last_drawable = drawable;
     }
     if alpha_changed {
+        // SAFETY: 同上——handles.glass 是主线程 Retained 的活 view；
+        // setAlphaValue: 是 NSView 的属性 setter。
         unsafe {
             handles.glass.setAlphaValue(alpha);
         }

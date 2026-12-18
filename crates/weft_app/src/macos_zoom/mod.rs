@@ -72,23 +72,24 @@ pub(crate) fn install_zoom_sequence_hook(window: &winit::window::Window) {
             objc2::ffi::object_getClass(Retained::as_ptr(&view) as *mut AnyObject as *mut _)
         } as *mut _;
         let sel = objc2::sel!(setFrameSize:);
-        // IMP signature (PLAN Z-d pre-registered): setFrameSize: returns
-        // void and takes the new size; the class itself does NOT implement
-        // it, so this add both succeeds and takes priority over the base
-        // implementation for every future frame change.
+        // SAFETY (类型标注): IMP 的 Rust 签名必须与下方注册的 type encoding
+        // 匹配——"v@:{CGSize=dd}" = void 返回, id self, SEL _cmd, NSSize
+        // 参数（类自身未实现该 selector，见 `added` 分支）。
         let imp: unsafe extern "C" fn(
             *mut AnyObject,
             objc2::runtime::Sel,
             objc2_foundation::NSSize,
         ) = set_frame_size_imp;
         // SAFETY: transmute between the typed extern "C" fn pointer and the
-        // runtime's untyped `Imp` form is sound for the Objective-C calling
-        // convention (same pattern as the mouseDownCanMoveWindow override in
-        // macos_window.rs).
+        // runtime's untyped `Imp` form is sound for the ObjC calling
+        // convention (macos_window.rs override 同款).
         let imp_raw: unsafe extern "C" fn() = unsafe { std::mem::transmute(imp) };
         // Type encoding: "v@:{CGSize=dd}" = void return, id self, SEL _cmd,
         // NSSize argument.
         let types: &'static std::ffi::CStr = c"v@:{CGSize=dd}";
+        // SAFETY: view_class 是活 winit view 的 class（object_getClass 取得）；
+        // class_addMethod 只在该类自身缺少 setFrameSize: 时成功（见 `added`
+        // 分支的降级说明），types 编码与 IMP 签名一致。
         let added = unsafe {
             objc2::ffi::class_addMethod(view_class, sel.as_ptr(), Some(imp_raw), types.as_ptr())
         };
@@ -138,6 +139,8 @@ unsafe fn set_frame_size_sync_drawable(
     // logical `size` into physical pixels for the watermark comparison
     // (review M-1: `last_presented` is physical; a logical request
     // would never dedupe on Retina).
+    // SAFETY: `layer` 是上方 [this layer] 取得并 null-check 的活 attached
+    // layer；contentsScale/setDrawableSize: 都是 plain CALayer getter/setter。
     let scale: f64 = unsafe { msg_send![layer, contentsScale] };
     unsafe {
         let drawable = objc2_foundation::NSSize::new(size.width * scale, size.height * scale);
@@ -198,9 +201,13 @@ unsafe fn set_frame_size_refresh_restore(this: *mut objc2::runtime::AnyObject) {
         // NSScreen getters returning by-value geometry.
         let window: *mut objc2::runtime::AnyObject = unsafe { msg_send![this, window] };
         if !window.is_null() {
+            // SAFETY: `window` 是上一条 [this window] 取得并 null-check 的
+            // 活 NSWindow；frame/screen 是 plain NSWindow getter。
             let wframe: objc2_foundation::NSRect = unsafe { msg_send![window, frame] };
             let screen: *mut objc2::runtime::AnyObject = unsafe { msg_send![window, screen] };
             if !screen.is_null() {
+                // SAFETY: `screen` 是上方 null-check 的活 NSScreen；
+                // visibleFrame 是 plain NSScreen getter（by value）。
                 let vis: objc2_foundation::NSRect = unsafe { msg_send![screen, visibleFrame] };
                 let f = (
                     wframe.origin.x,
@@ -224,6 +231,11 @@ unsafe fn set_frame_size_refresh_restore(this: *mut objc2::runtime::AnyObject) {
 /// sync. `self` IS the target view (`setFrameSize:` is an NSView method).
 /// The two ObjC segments after the super forward each get their own
 /// `objc2::exception::catch` inside the catch_unwind (review MEDIUM).
+///
+/// SAFETY: 注入 IMP 契约——`this` 是 class_addMethod 挂上 setFrameSize:
+/// 的那个活 winit NSView（AppKit 回调传入），`size` 与注册编码
+/// "v@:{CGSize=dd}" 匹配；body 内所有 ObjC 段都有 exception::catch /
+/// catch_unwind 双层守卫（段级 SAFETY 注见各 helper 与块内）。
 unsafe extern "C" fn set_frame_size_imp(
     this: *mut objc2::runtime::AnyObject,
     _cmd: objc2::runtime::Sel,
@@ -326,6 +338,9 @@ unsafe extern "C" fn set_frame_size_imp(
                 "setFrameSize drawable sync threw; segment skipped"
             );
         }
+        // SAFETY: exception::catch 只兜 ObjC NSException（F1 契约：闭包自身
+        // 不 panic——内层 catch_unwind 接 Rust panic）；段体
+        // set_frame_size_refresh_restore 的活对象论证见其 SAFETY 注。
         let restore_refresh = unsafe {
             objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
                 // F1: inner catch_unwind, same contract as the drawable sync.
@@ -412,9 +427,11 @@ pub(crate) fn install_display_layer_hook(window: &winit::window::Window) {
                 objc2::ffi::object_getClass(Retained::as_ptr(&view) as *mut AnyObject as *mut _)
             } as *mut _;
             let sel = objc2::sel!(displayLayer:);
-            // SAFETY: class/selector pair from the live view's class; a pure
-            // lookup with no side effects. (objc-sys defines BOOL as `bool`
-            // on arm64 -- this tree's only target.)
+            // Class/selector pair from the live view's class; a pure lookup
+            // with no side effects. (objc-sys defines BOOL as `bool` on
+            // arm64 -- this tree's only target.)
+            // SAFETY: 纯运行时查询，只读上方 object_getClass 取得的活 class
+            // 对象与编译期 selector，无副作用。
             let pre_responds: bool =
                 unsafe { objc2::ffi::class_respondsToSelector(view_class, sel.as_ptr()) };
             // IMP signature: `- (void)displayLayer:(CALayer *)layer` ->
@@ -426,11 +443,9 @@ pub(crate) fn install_display_layer_hook(window: &winit::window::Window) {
             // calling convention (same pattern as the setFrameSize hook).
             let imp_raw: unsafe extern "C" fn() = unsafe { std::mem::transmute(imp) };
             let types: &'static std::ffi::CStr = c"v@:@";
-            // SAFETY: adding `displayLayer:` to the winit view class. Guard
-            // semantics per the Z-d convention: succeeds only because the
-            // class itself lacks the selector; a false return here (we are
-            // NOT the installer -- checked above) means a future winit
-            // implements it and we must never replace that implementation.
+            // SAFETY: adding `displayLayer:` to the live winit view class —
+            // succeeds only because the class itself lacks the selector (M-3
+            // flag checked above); false return = foreign impl, never replaced.
             let added = unsafe {
                 objc2::ffi::class_addMethod(view_class, sel.as_ptr(), Some(imp_raw), types.as_ptr())
             };
@@ -532,6 +547,10 @@ fn notify_resize_wake() {
 /// `self` is the winit view; the layer argument is its CAMetalLayer. The
 /// ObjC pull segment gets its own `objc2::exception::catch` inside the
 /// catch_unwind (review MEDIUM).
+///
+/// SAFETY: 注入 IMP 契约——`this` 是 displayLayer: 被挂上的活 winit NSView，
+/// `layer` 是 AppKit 传入的该 view 自己的 CAMetalLayer（body 里 null-check）；
+/// pull 段由 exception::catch / catch_unwind 双层守卫（见 pulled 处 SAFETY 注）。
 unsafe extern "C" fn display_layer_imp(
     this: *mut objc2::runtime::AnyObject,
     _cmd: objc2::runtime::Sel,
@@ -553,6 +572,8 @@ unsafe extern "C" fn display_layer_imp(
         // NSException guard (review MEDIUM): the drawableSize read + the
         // transaction-bound present degrade to a logged skip, never an
         // abort.
+        // SAFETY: exception::catch 只兜 ObjC NSException（F1 契约同上）；
+        // display_layer_pull 的活 layer 论证见其 SAFETY 注。
         let pulled = unsafe {
             objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
                 // F1: inner catch_unwind, same contract as the drawable sync.
@@ -582,6 +603,8 @@ unsafe fn display_layer_pull(layer: *mut objc2::runtime::AnyObject) {
     use objc2::msg_send;
     // Requested size = the layer's drawableSize (physical px; the
     // setFrameSize hook keeps it in sync with the bounds).
+    // SAFETY: `layer` 是 AppKit 传给 displayLayer: IMP 的该 view 自己的
+    // CAMetalLayer（调用方 null-check 过）；drawableSize 是 by-value getter。
     let size: objc2_foundation::NSSize = unsafe { msg_send![layer, drawableSize] };
     if !size.width.is_finite()
         || !size.height.is_finite()
