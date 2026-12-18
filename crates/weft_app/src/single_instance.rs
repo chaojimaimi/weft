@@ -123,6 +123,8 @@ fn act_as_second_instance() {
                 .as_ref()
                 .expect("has_bundle_id implies Some")
                 .clone();
+            // SAFETY: main 起点主线程、plain message send（同 L114 论证）；查询键是我们
+            // 自身的 bundle id（P3：防 id 变更后查询与自过滤失配，见上方注释）。
             let candidates =
                 unsafe { NSRunningApplication::runningApplicationsWithBundleIdentifier(&own_id) };
             // The list includes THIS process; exclude it by pid (rust-reviewer
@@ -150,6 +152,9 @@ fn act_as_second_instance() {
             // NSApplication::sharedApplication().activate() would activate
             // THIS process (self-activation) and the prior would never
             // come forward before we exit.
+            // SAFETY: `app` 是上方从活 candidates 数组 retain 出来的
+            // Retained 引用（本函数早于事件循环、主线程）；unhide/
+            // activateWithOptions 是 NSRunningApplication 文档化方法。
             unsafe {
                 app.unhide();
                 #[allow(deprecated)]

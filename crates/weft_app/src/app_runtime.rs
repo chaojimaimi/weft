@@ -215,6 +215,8 @@ impl ApplicationHandler<AppEvent> for App {
         // flash). `Config::theme()` ignores follow_system; this mirrors the
         // logic in `apply_config` / `poll_system_appearance`.
         let startup_theme = if self.config_state.config.theme.follow_system {
+            // SAFETY: resumed 是 winit 主线程事件回调（helper doc 的调用方
+            // 约束）；内部 null-guard 链 + guarded_unwind 兜 ObjC 异常。
             let dark = unsafe { system_appearance_is_dark() };
             let name = if dark {
                 self.config_state
@@ -338,6 +340,8 @@ impl ApplicationHandler<AppEvent> for App {
         // Dock / app-switcher icon. For `cargo run` both show; in a .app
         // bundle the .icns takes over unless overridden here.
         self.window_runtime.current_logo_variant = self.config_state.config.logo.variant;
+        // SAFETY: resumed 在主线程（NSApplication 已起，见上方 menu 安装处
+        // 同款论证）；set_dock_icon 内部有 mtm 早退门 + guarded_unwind。
         unsafe {
             set_dock_icon(self.window_runtime.current_logo_variant);
         }
@@ -347,6 +351,8 @@ impl ApplicationHandler<AppEvent> for App {
         // same theme and cause a flicker. The startup theme above already
         // queried the system appearance, so we record it as "known".
         if self.config_state.config.theme.follow_system {
+            // SAFETY: 同 L218 论证链——主线程 resumed 回调 + helper 内部
+            // null-guard/guarded_unwind 兜底。
             let dark = unsafe { system_appearance_is_dark() };
             self.window_runtime.last_system_appearance_dark = Some(dark);
             self.config_state.theme_is_dark = dark;
@@ -357,6 +363,9 @@ impl ApplicationHandler<AppEvent> for App {
         // inits to `Instant::now()`), and the `follow_system` block above
         // governs the THEME only — reduce-motion polling is unconditional —
         // so this sync sits outside it, immediately after window creation.
+        // SAFETY: 主线程 resumed 回调（helper doc 调用方约束 = 主线程事件
+        // 循环）；system_reduce_motion 是 null-guard 的 NSWorkspace 文档化
+        // bool getter + guarded_unwind（macos_system.rs doc）。
         crate::macos_zoom::set_zoom_reduce_motion(unsafe { system_reduce_motion() });
 
         // Open the command-block DB (best-effort) and hydrate the tracker with

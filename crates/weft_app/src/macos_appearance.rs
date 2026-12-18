@@ -30,6 +30,9 @@ use objc2::runtime::AnyObject;
 /// Each pointer must be either null or a valid Objective-C object/class of
 /// the expected kind (the production wrapper's `msg_send!` chain guarantees
 /// this); only `value_ns` receives a message.
+// SAFETY: 契约即上方 # Safety 段——每个指针或为 null 或为期望类型的合法
+// ObjC 对象/类（生产 wrapper 的 null-guard msg_send! 链保证），null 分支
+// 从不解引用，仅 value_ns 接收消息。
 pub(crate) unsafe fn appearance_from_parts(
     defaults_cls: *const objc_class,
     str_cls: *const objc_class,
@@ -48,6 +51,9 @@ pub(crate) unsafe fn appearance_from_parts(
     // VULN-005: UTF8String on a corrupted/non-string object can raise an
     // ObjC assertion — degrade to the same "broken query → default dark"
     // semantics as the null checks above.
+    // SAFETY: value_ns 已过上方非空检查；前置条件（合法 NSString）由生产
+    // wrapper 的 msg_send! 链保证（doc §Safety）；UTF8String 的 ObjC 断言
+    // 异常由 catch_unwind 兜住降级为 dark（本行上方 VULN-005 注释）。
     let c_str: *const i8 = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         objc2::msg_send![value_ns, UTF8String]
     })) {

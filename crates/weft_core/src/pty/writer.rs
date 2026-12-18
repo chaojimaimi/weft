@@ -155,6 +155,8 @@ impl PtyWriter {
         // on the PTY master; it is moved into the `AsyncFd` and stays open and
         // unchanged for its whole lifetime. (tokio 1.53.3: `AsyncFd::new` is
         // deprecated in favor of an explicit `register` — v1.20.14 R1-7.)
+        // SAFETY: 论证同上方注释——duped 是 dup(2) 新返回的 owned PTY
+        // master 描述符，移入 AsyncFd 后整个生命期保持开启不变。
         let writer =
             unsafe { AsyncFd::register(duped) }.expect("failed to register async fd for write");
         // Use the AsyncFd to perform a non-blocking write.

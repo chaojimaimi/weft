@@ -359,6 +359,9 @@ impl App {
             // thread affinity requirements and no side effects. Safe to
             // call from the main event-loop thread where `apply_config`
             // runs.
+            // SAFETY: 调用方约束同上——apply_config 在主事件循环线程执行
+            // （watcher reload 派回主线程）；helper 内部 null-guard 链 +
+            // guarded_unwind 兜 ObjC 异常（macos_system.rs doc）。
             let dark = unsafe { system_appearance_is_dark() };
             let name = if dark {
                 config
@@ -507,6 +510,8 @@ impl App {
             // to main), satisfying NSApplication's main-thread
             // requirement. The icon image is a static asset loaded once
             // and retained by the autorelease pool; no dangling refs.
+            // SAFETY: 主线程论证见上方注释；set_dock_icon 自身另有
+            // MainThreadMarker 早退门 + guarded_unwind（其 doc SAFETY 段）。
             unsafe {
                 set_dock_icon(self.window_runtime.current_logo_variant);
             }

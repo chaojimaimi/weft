@@ -135,6 +135,8 @@ pub(crate) fn fallback_badge_text(visual: DockVisual) -> Option<String> {
 /// Apple; the pattern mirrors the handwritten `unsafe impl Send/Sync` on
 /// `WeftNotifDelegate` in macos_notifications.rs.
 struct SyncImage(Retained<NSImage>);
+// SAFETY: Apple 文档将 NSImage 列为线程安全类；objc2-app-kit 0.2.2 未生成 Send/Sync，
+// 故手写（镜像 WeftNotifDelegate 先例）；ORIGINAL_ICON OnceLock 需跨线程共享该 handle。
 unsafe impl Send for SyncImage {}
 unsafe impl Sync for SyncImage {}
 
@@ -177,6 +179,9 @@ pub(crate) unsafe fn set_dock_visual(visual: DockVisual, logo_variant: LogoVaria
     if last_applied_is(visual) {
         return;
     }
+    // SAFETY: 主线程由函数入口 mtm guard 保证（doc 的 SAFETY 段）；段内
+    // 唯一 ObjC 触点 apply_dock_visual 的 NSException 由 exception::catch
+    // 兜住降级为 badge fallback（模块头 P0-1 三层设防）。
     let applied = unsafe {
         objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
             apply_dock_visual(visual, logo_variant)
@@ -234,6 +239,9 @@ enum SynthAbort {
 
 /// Route one visual to its AppKit effect. Runs inside `exception::catch`.
 /// `Err` → caller applies the badge fallback.
+// SAFETY: 调用方约束——只经 set_dock_visual（入口 mtm gate + 外层
+// exception::catch）调用；三条路径各自再验主线程（synthesize 入口 mtm；
+// set_dock_icon/set_dock_badge 内部 guard），本函数无裸指针操作。
 unsafe fn apply_dock_visual(
     visual: DockVisual,
     logo_variant: LogoVariant,
@@ -284,6 +292,9 @@ impl Drop for FocusGuard<'_> {
 /// and install it, clearing any badge (a bar replaces badge text).
 /// `percent == None` draws the static indeterminate segment (animation is
 /// the v1.12 backlog item).
+// SAFETY: 函数入口 mtm guard（非主线程返回 OffMainThread）；全部 ObjC
+// 调用是 objc2-app-kit 类型安全 API（lockFocus 段论证见调用点）；NSException
+// 由调用方 set_dock_visual 的 exception::catch 兜底。
 unsafe fn synthesize_progress_icon(percent: Option<u8>) -> Result<(), SynthAbort> {
     let Some(mtm) = MainThreadMarker::new() else {
         return Err(SynthAbort::OffMainThread);
@@ -302,6 +313,9 @@ unsafe fn synthesize_progress_icon(percent: Option<u8>) -> Result<(), SynthAbort
     #[allow(deprecated)] // lockFocus/unlockFocus: soft-deprecated by AppKit;
     // still the only NSImage drawing path without the (absent here) CGImage
     // bridge — the deprecation is a resolution-independence advisory.
+    // SAFETY: lockFocus/unlockFocus 是主线程绘制上下文调用（入口 mtm guard）；composed
+    // 是刚构造的活 NSImage；drawInRect/fillRect 是类型安全 API；中途 throw 由外层
+    // exception::catch 接住、FocusGuard Drop 配对 unlock（B-2）。
     unsafe {
         composed.lockFocus();
         // B-2: scope guard — if any draw call below throws, Drop still

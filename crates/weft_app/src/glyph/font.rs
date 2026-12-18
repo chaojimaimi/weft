@@ -21,6 +21,9 @@ pub(super) fn drawable_glyphs_for_char(ct_font: &core_text::font::CTFont, ch: ch
     let encoded = ch.encode_utf16(&mut utf16);
     let chars: Vec<UniChar> = encoded.iter().map(|&unit| unit as UniChar).collect();
     let mut glyphs = vec![0u16; chars.len()];
+    // SAFETY: 输出缓冲与输入缓冲同长（上方 vec![0u16; chars.len()] 构造），
+    // count 同时是两者的长度——符合 get_glyphs_for_characters 的按计数
+    // 写入契约；ct_font 是活 CTFont。
     let mapped = unsafe {
         ct_font.get_glyphs_for_characters(
             chars.as_ptr(),

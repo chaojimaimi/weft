@@ -57,6 +57,8 @@ declare_class!(
     #[derive(Debug)]
     pub(super) struct WeftAccessibilityElement;
 
+    // SAFETY: Super=NSAccessibilityElement 正确；NAME 全进程唯一；InteriorMutable 必需——
+    // ivars 全是 Cell，在 AX 客户端并发读取的同时被同步路径改写，objc2 要求声明内部可变。
     unsafe impl ClassType for WeftAccessibilityElement {
         type Super = NSAccessibilityElement;
         type Mutability = mutability::InteriorMutable;
@@ -67,8 +69,12 @@ declare_class!(
         type Ivars = ElementIvars;
     }
 
+    // SAFETY: 祖先链 NSAccessibilityElement→…→NSObject 本身实现了
+    // NSObjectProtocol，子类结构上继承该协议符合性。
     unsafe impl NSObjectProtocol for WeftAccessibilityElement {}
 
+    // SAFETY: 两个 #[method] 与 NSAccessibility 非正式协议方法一一对应（performPress 返回
+    // Bool 对应 BOOL；insertionPointLineNumber 的 isize 对应 NSInteger），签名按 objc2 FFI 约定。
     unsafe impl WeftAccessibilityElement {
         #[method(accessibilityPerformPress)]
         fn accessibility_perform_press(&self) -> Bool {
@@ -115,6 +121,9 @@ impl WeftAccessibilityElement {
             pressable: Cell::new(node.action.is_some()),
             insertion_line: Cell::new(node.insertion_line.map_or(-1, |line| line as isize)),
         });
+        // SAFETY: objc2 declare_class 标准构造——alloc 零化实例内存、
+        // set_ivars 写入 ElementIvars 后，沿 NSAccessibilityElement→
+        // NSObject 链执行 init。
         unsafe { msg_send_id![super(this), init] }
     }
 }
@@ -181,6 +190,9 @@ impl AccessibilityBridge {
             return;
         }
 
+        // SAFETY: 主线程（只在 redraw 路径调用）；ns_view 来自 winit RawWindowHandle，
+        // &Window 借用保证窗口存活，Retained::retain 先取引用；全部 setter 是类型安全 API，
+        // &NSView→&AnyObject 只是 ObjC 对象的类型擦除；panic 由外层 catch_unwind 兜底。
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
             let raw = window.window_handle().ok().map(|handle| handle.as_raw()); // None 由下方 let-else 早退处理
             let Some(RawWindowHandle::AppKit(appkit)) = raw else {
@@ -377,6 +389,8 @@ impl AccessibilityBridge {
 }
 
 fn native_role(role: &SemanticRole) -> &'static objc2_app_kit::NSAccessibilityRole {
+    // SAFETY: 这些 NSAccessibility*Role 是 AppKit 导出的进程生命期只读
+    // 全局常量（extern 静态），无并发可变状态，按引用返回安全。
     unsafe {
         match role {
             SemanticRole::Button => NSAccessibilityButtonRole,

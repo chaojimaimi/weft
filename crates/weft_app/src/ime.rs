@@ -160,6 +160,9 @@ pub fn encode_passthrough_key(
 /// `Disabled` until a later `setMarkedText:` callback and makes direct text
 /// insertion from third-party IMEs race with the application's EventGate.
 pub fn discard_marked_text(window: &Window) {
+    // SAFETY: 主线程（主事件循环输入路径）；ns_view 来自 winit RawWindowHandle，
+    // &Window 借用保证窗口存活，retain 先取引用；inputContext/discardMarkedText 是
+    // 类型安全 API；panic 由外层 catch_unwind 兜底记 warn。
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         // best-effort: panic 由下方 map_err 记 warn
         use objc2::msg_send;

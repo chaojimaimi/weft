@@ -632,6 +632,8 @@ impl App {
         // F3-2: Poll macOS Reduce Motion setting (always, regardless of
         // follow_system). When true, the running-command spinner uses a
         // static ● indicator instead of animated braille glyphs.
+        // SAFETY: 本函数由主事件循环 1Hz 调度（helper doc 调用方约束）；
+        // system_reduce_motion 内部 null-guard 链 + guarded_unwind 兜异常。
         let reduce = unsafe { system_reduce_motion() };
         if reduce != self.window_runtime.reduce_motion {
             self.window_runtime.reduce_motion = reduce;
@@ -649,6 +651,8 @@ impl App {
         // F6: Poll macOS Increase Contrast setting (always, regardless of
         // follow_system). When true, the renderer strengthens borders,
         // selection highlights and focus rings.
+        // SAFETY: 同 L635——主事件循环 1Hz 调用；helper 是 null-guard 的
+        // NSWorkspace 文档化 getter + guarded_unwind 兜底。
         let contrast = unsafe { system_increase_contrast() };
         if contrast != self.window_runtime.increase_contrast {
             self.window_runtime.increase_contrast = contrast;
@@ -658,6 +662,8 @@ impl App {
         if !self.config_state.config.theme.follow_system {
             return;
         }
+        // SAFETY: 同 L635——主事件循环 1Hz 调用；helper 内部 null-guard 链 +
+        // guarded_unwind 兜 ObjC 异常（macos_system.rs doc SAFETY 段）。
         let dark = unsafe { system_appearance_is_dark() };
         if Some(dark) != self.window_runtime.last_system_appearance_dark {
             self.window_runtime.last_system_appearance_dark = Some(dark);

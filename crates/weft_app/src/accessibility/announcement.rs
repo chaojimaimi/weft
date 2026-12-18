@@ -80,6 +80,9 @@ pub(crate) fn post_announcement(text: &str) -> bool {
         tracing::debug!("ax announcement: skipped (off main thread)");
         return false;
     };
+    // SAFETY: 主线程（入口 mtm gate 早退）；段内全是 objc2-app-kit 类型安全调用
+    // （sharedApplication / NSAccessibilityPostNotificationWithUserInfo），Retained::cast
+    // 是同一分配上的类型擦除（NSString 即 AnyObject）；panic 由外层 catch_unwind 兜底。
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         let app = NSApplication::sharedApplication(mtm);
         let payload = NSString::from_str(text);

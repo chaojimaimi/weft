@@ -269,6 +269,9 @@ impl MetalRenderer {
 
         // CAMetalLayer contentsScale is not exposed by metal-rs. Keep the raw
         // Objective-C message contained and unwind-protected per project rule.
+        // SAFETY: 主线程（update_scale 由显示切换/重绘路径调用）；layer_ptr 是 self.layer
+        // （构造序保证的活 CAMetalLayer）的类型擦除指针；setContentsScale: 是文档化属性
+        // setter（f64 实参与选择器匹配）；panic 由外层 catch_unwind 兜住记 error（VULN-005）。
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
             use objc2::msg_send;
             let layer_ptr: *mut objc2::runtime::AnyObject =

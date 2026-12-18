@@ -71,6 +71,9 @@ impl MetalRenderer {
             (size.width as f32, size.height as f32),
             live_resize_flip_enabled,
         );
+        // SAFETY: 主线程（MetalRenderer::new 只从主线程 resumed 调用）；renderer.layer
+        // 是 build_paint_core 刚建的活 CAMetalLayer、window 是活 winit Window——满足
+        // attach_layer_to_nsview/set_layer_opaque 的 doc 调用方约束（macos_window.rs）。
         unsafe {
             attach_layer_to_nsview(&renderer.layer, window, scale);
             // Layer opacity: a non-opaque layer lets the transparent window

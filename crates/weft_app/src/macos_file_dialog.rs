@@ -70,6 +70,9 @@ pub fn pick_config_import_path(mtm: MainThreadMarker) -> FilePanelResult {
     // The returned panel is retained by us and autoreleased per the
     // standard objc2 retain semantics.
     let panel = unsafe { NSOpenPanel::openPanel(mtm) };
+    // SAFETY: 段内全部是 objc2-app-kit 类型安全 setter，作用于上方 mtm
+    // 构造的活 panel（主线程由 mtm 保证）；setAllowedFileTypes 标注
+    // deprecated 但仍可用——选型理由见段内注释（V15 §7.3）。
     unsafe {
         panel.setCanChooseFiles(true);
         panel.setCanChooseDirectories(false);
@@ -148,6 +151,8 @@ fn run_modal_open_panel(panel: &NSOpenPanel) -> FilePanelResult {
 
 /// Run an NSSavePanel modally and extract the target path on OK.
 fn run_modal_save_panel(panel: &NSSavePanel) -> FilePanelResult {
+    // SAFETY: runModal 须主线程——调用方约束：本文件全部公开入口都以 mtm
+    // 在主线程构造 panel 后立即传入（同 run_modal_open_panel 的论证链）。
     let response = unsafe { panel.runModal() };
     if response == NSModalResponseCancel {
         return Ok(None);
@@ -155,7 +160,11 @@ fn run_modal_save_panel(panel: &NSSavePanel) -> FilePanelResult {
     if response != NSModalResponseOK {
         return Err(FilePanelError::UnexpectedResponse(response));
     }
+    // SAFETY: URL 是活 panel 的 NSSavePanel 实例方法（objc2 标 unsafe 系
+    // ObjC FFI 性质）；nil 已映射为 NoPath 错误而非 panic。
     let url = unsafe { panel.URL() }.ok_or(FilePanelError::NoPath)?;
+    // SAFETY: path 是上一行取得的活 NSURL 的实例方法；file URL 的 path
+    // 为 nil 的异常同样映射为 NoPath（模块头契约）。
     let path = unsafe { url.path() }.ok_or(FilePanelError::NoPath)?;
     Ok(Some(PathBuf::from(path.to_string())))
 }
@@ -169,7 +178,10 @@ fn run_modal_save_panel(panel: &NSSavePanel) -> FilePanelResult {
 ///
 /// Returns the same variants as [`pick_config_export_path`].
 pub fn pick_workspace_save_path(mtm: MainThreadMarker) -> FilePanelResult {
+    // SAFETY: savePanel 是 UI API 须主线程——mtm 即证明（objc2 类型安全
+    // 构造，retain 语义见模块头）。
     let panel = unsafe { NSSavePanel::savePanel(mtm) };
+    // SAFETY: 全部是活 panel 上的类型安全 setter；主线程由 mtm 保证。
     unsafe {
         let title = NSString::from_str("Save Workspace");
         panel.setTitle(Some(&title));
@@ -189,7 +201,10 @@ pub fn pick_workspace_save_path(mtm: MainThreadMarker) -> FilePanelResult {
 ///
 /// Returns the same variants as [`pick_config_import_path`].
 pub fn pick_workspace_open_path(mtm: MainThreadMarker) -> FilePanelResult {
+    // SAFETY: openPanel 是 UI API 须主线程——mtm 即证明（objc2 类型安全
+    // 构造，retain 语义见模块头）。
     let panel = unsafe { NSOpenPanel::openPanel(mtm) };
+    // SAFETY: 全部是活 panel 上的类型安全 setter；主线程由 mtm 保证。
     unsafe {
         panel.setCanChooseFiles(true);
         panel.setCanChooseDirectories(false);
@@ -212,7 +227,11 @@ pub fn pick_workspace_open_path(mtm: MainThreadMarker) -> FilePanelResult {
 /// so the default name can be derived from it (sanitized, truncated).
 /// Returns the same variants as [`pick_config_export_path`].
 pub fn pick_block_export_path(mtm: MainThreadMarker, command: &str) -> FilePanelResult {
+    // SAFETY: savePanel 是 UI API 须主线程——mtm 即证明（objc2 类型安全
+    // 构造，retain 语义见模块头）。
     let panel = unsafe { NSSavePanel::savePanel(mtm) };
+    // SAFETY: 全部是活 panel 上的类型安全 setter（默认文件名经
+    // sanitize_export_filename 净化）；主线程由 mtm 保证。
     unsafe {
         let title = NSString::from_str("Export Block");
         panel.setTitle(Some(&title));
@@ -231,7 +250,10 @@ pub fn pick_block_export_path(mtm: MainThreadMarker, command: &str) -> FilePanel
 }
 
 pub fn pick_runbook_open_path(mtm: MainThreadMarker) -> FilePanelResult {
+    // SAFETY: openPanel 是 UI API 须主线程——mtm 即证明（objc2 类型安全
+    // 构造，retain 语义见模块头）。
     let panel = unsafe { NSOpenPanel::openPanel(mtm) };
+    // SAFETY: 全部是活 panel 上的类型安全 setter；主线程由 mtm 保证。
     unsafe {
         panel.setTitle(Some(&NSString::from_str("Open Runbook")));
         panel.setPrompt(Some(&NSString::from_str("Open")));

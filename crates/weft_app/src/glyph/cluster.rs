@@ -78,8 +78,14 @@ pub(super) fn rasterize_cluster_alpha(
     // only takes a string (no attributes), so we call the underlying
     // `CFAttributedStringCreate` directly with a attributes dictionary.
     let cf_str = CFString::new(cluster);
+    // SAFETY: kCTFontAttributeName 是 CoreText 导出的进程生命期全局常量
+    // CFString；wrap_under_get_rule 按 get-rule 语义包装（不拥有引用、
+    // 不释放），包装视图因此始终有效。
     let font_key = unsafe { CFString::wrap_under_get_rule(kCTFontAttributeName) };
     let attrs = CFDictionary::from_CFType_pairs(&[(font_key, ct_font.clone())]);
+    // SAFETY: create-rule C 函数；allocator 是进程默认（kCFAllocatorDefault），
+    // 两个实参是同作用域持有的活 CF 对象（cf_str/attrs）；返回 +1 引用，
+    // null 结果在下一行判空早退。
     let attr_str_ref = unsafe {
         CFAttributedStringCreate(
             kCFAllocatorDefault,
@@ -91,6 +97,8 @@ pub(super) fn rasterize_cluster_alpha(
         tracing::debug!(cluster, "CFAttributedStringCreate returned null");
         return None;
     }
+    // SAFETY: 承接上方 CFAttributedStringCreate 的 create-rule +1 引用
+    // （非空已验）；wrap_under_create_rule 把所有权交给 RAII 包装负责释放。
     let attr_str = unsafe {
         core_foundation::attributed_string::CFAttributedString::wrap_under_create_rule(attr_str_ref)
     };

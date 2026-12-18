@@ -28,6 +28,9 @@ pub(super) fn describe_exception(exception: Option<Retained<Exception>>) -> Stri
 /// dylib stays loaded for the process lifetime even after the wrapper drops.
 pub(super) fn load_framework(path: &Path) -> bool {
     let path_str = NSString::from_str(&path.to_string_lossy());
+    // SAFETY: 段内是 objc2-foundation 类型安全 API（bundleWithPath/load，
+    // 作用于新建 bundle 对象）；NSException 由 exception::catch 兜住降级
+    // false（模块头 spike §三 retain/异常契约）。
     let outcome: Result<Result<String, String>, _> = unsafe {
         catch(std::panic::AssertUnwindSafe(|| {
             let Some(bundle) = NSBundle::bundleWithPath(&path_str) else {
@@ -68,6 +71,9 @@ pub(super) fn load_framework(path: &Path) -> bool {
 /// `alloc` via `msg_send_id!` (bare +1 `Allocated`), the init family via
 /// `msg_send_id!` (converts the +1 into `Retained`) — spike §三 semantics.
 pub(super) fn init_controller(start: bool) -> Result<usize, String> {
+    // SAFETY: cls 经 AnyClass::get 判 Some（load_framework 注册成功并经其尾部
+    // class-resolution 校验后才会走到这里）；alloc→init 系 msg_send_id 遵循 spike §三
+    // 的 +1 语义；delegate 显式传 nil、init 返回 nil 映射为 Err；NSException 由 catch 兜住。
     unsafe {
         catch(std::panic::AssertUnwindSafe(|| {
             let cls = AnyClass::get("SPUStandardUpdaterController")

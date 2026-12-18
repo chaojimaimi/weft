@@ -62,6 +62,8 @@ impl MetalRenderer {
             // (mod.rs): the slot is ring.len() frames stale (frames in
             // flight ≤ ring length), and resize_ring_for_usage above
             // guarantees the buffer holds at least `data_size` bytes.
+            // SAFETY: 两条不变量见上方注释——槽位已陈旧 ring.len() 帧
+            // （in-flight ≤ ring 长）+ 容量 ≥ data_size，copy 越界不可能。
             unsafe {
                 std::ptr::copy_nonoverlapping(
                     vertices.as_ptr() as *const u8,

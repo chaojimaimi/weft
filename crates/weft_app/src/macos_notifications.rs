@@ -186,6 +186,9 @@ impl UnSink {
         // Belt-and-suspenders: construction inside exception::catch (the
         // bundle gate above already excludes the known abort path). On
         // throw we degrade to center=None — every post drops with a trail.
+        // SAFETY: ObjC 类方法 message send（FFI 性质 unsafe）；主线程由本
+        // 函数 mtm 参数证明；bundle 身份硬门已由 build_sink 上游通过（模块头
+        // BLOCK gate）；残余 NSException 由 objc2::exception::catch 兜住降级。
         let center = match unsafe {
             catch(|| UNUserNotificationCenter::currentNotificationCenter())
         } {
@@ -206,6 +209,9 @@ impl UnSink {
         // (reviewer P0-2: the second call would throw again → abort).
         if let Some(center) = &center {
             let authorized_block = authorized.clone();
+            // SAFETY: 段内全部是 objc2 类型安全 API（setDelegate /
+            // requestAuthorizationWithOptions）；主线程 mtm 与 bundle 门同上；
+            // delegate 先装后授权的顺序契约见段内注释；NSException 由 catch 兜底。
             let _ = unsafe {
                 catch(std::panic::AssertUnwindSafe(|| {
                     // 1) delegate FIRST — a response arriving before the delegate is
@@ -268,6 +274,9 @@ impl NotificationSink for UnSink {
             );
             return;
         };
+        // SAFETY: post 的主线程不变量由上方 debug_assert 钉住；center 为
+        // Some 分支的活对象（退化路径已在上方 return）；段内全部 objc2 类型
+        // 安全 API；NSException 由 exception::catch 兜住降级为日志丢弃。
         let result = unsafe {
             catch(std::panic::AssertUnwindSafe(|| {
                 let content = UNMutableNotificationContent::new();
@@ -317,6 +326,9 @@ impl NotificationSink for UnSink {
 /// main() time — before the event loop starts (architect-verified,
 /// PLAN_v11113 §M2).
 fn probe_bundle_identity() -> Option<String> {
+    // SAFETY: NSBundle::mainBundle/bundleIdentifier 是无副作用的类查询，
+    // 不触碰 NSApplication——本函数 doc 注明 main() 期即安全（architect
+    // 核验，PLAN_v11113 §M2）；NSException 由 catch 兜底转 None。
     unsafe {
         catch(|| {
             NSBundle::mainBundle()
@@ -351,6 +363,9 @@ pub fn install_early_delegate(proxy: &winit::event_loop::EventLoopProxy<AppEvent
         tracing::warn!("early notification delegate skipped: not on main thread");
         return;
     };
+    // SAFETY: mtm 已在上方校验（非主线程提前 return）；bundle 门在函数入口
+    // probe_bundle_identity 通过；段内是 objc2 类型安全 API；NSException 由
+    // catch 兜底，失败降级后 resumed 路径仍会再装（doc）。
     let _ = unsafe {
         // best-effort: Err 分支由下方 map_err 记 warn（delegate 安装失败可降级）。
         catch(std::panic::AssertUnwindSafe(|| {
@@ -402,6 +417,8 @@ pub fn build_sink(
 // objc2 declared class does not auto-derive Send/Sync for the raw objc
 // object handle; sharing the instance across threads is sound because every
 // callback only reads immutable state and forwards through the proxy.
+// SAFETY: 零 ivar + Immutable（ClassType impl 内已注记）；回调只读方法参数与进程级
+// static（proxy/gate），从不触碰 App/window 状态；DELEGATE OnceLock 需跨线程共享。
 unsafe impl Send for WeftNotifDelegate {}
 unsafe impl Sync for WeftNotifDelegate {}
 
@@ -409,6 +426,9 @@ unsafe impl Sync for WeftNotifDelegate {}
 // the main thread (post callers are the dispatch drain / effect tick), and
 // all shared mutable state is atomics. `NotificationSink: Send` requires
 // this; Sync is deliberately NOT implemented (no cross-thread borrows).
+// SAFETY: center handle 只在主线程触碰（post 调用方是 dispatch drain /
+// effect tick，另有 debug_assert 钉住），其余共享状态全是原子量；trait
+// NotificationSink: Send 约束要求此 impl。
 unsafe impl Send for UnSink {}
 
 /// v1.11.5 (PLAN_v1115 §M7): Dock icon badge text via `NSDockTile
@@ -434,6 +454,9 @@ pub(super) unsafe fn set_dock_badge(badge: Option<&str>) {
         tracing::warn!("set_dock_badge skipped — not on main thread");
         return;
     };
+    // SAFETY: 段内是 objc2-app-kit 类型安全调用（dockTile/setBadgeLabel，
+    // 无裸 msg_send），主线程由函数入口 mtm guard 保证；panic 由外层
+    // catch_unwind 兜底（doc：badge 是装饰性输出，失败保持原状）。
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         // best-effort: panic 由下方 map_err 记 warn。
         let app = NSApplication::sharedApplication(mtm);
@@ -466,6 +489,9 @@ fn handle_notification_response(
     //    (reviewer P1-2: this face is reachable from arbitrary AppKit
     //    state — an unexpected object must degrade to "no jump", never a
     //    foreign unwind through the UN framework).
+    // SAFETY: 该 face 由 UN center 在任意队列回调（P1-2），整段用
+    // exception::catch 兜 NSException 降级为 None；段内裸 msg_send 仅
+    // isKindOfClass 类型守卫之后的 longLongValue（守卫见段内注释）。
     let parsed = unsafe {
         catch(std::panic::AssertUnwindSafe(|| {
             let is_activation = response.actionIdentifier().to_string()
@@ -534,6 +560,9 @@ fn handle_notification_response(
 
 impl WeftNotifDelegate {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        // SAFETY: objc2 declare_class 标准构造模式——alloc 返回零化实例
+        // 内存，set_ivars(()) 写入 Ivars=()，init 走 NSObject 初始化；
+        // mtm 保证主线程。
         unsafe { msg_send_id![super(mtm.alloc().set_ivars(())), init] }
     }
 }
@@ -542,6 +571,9 @@ declare_class!(
     #[derive(Debug)]
     struct WeftNotifDelegate;
 
+    // SAFETY: Super=NSObject 正确；NAME 全进程唯一（declare_class 只注册
+    // 一次）；Mutability=Immutable 与零 ivar 相符（Send/Sync 论证见文件底
+    // 部手写 unsafe impl）。
     unsafe impl ClassType for WeftNotifDelegate {
         type Super = NSObject;
         // P2-3 (reviewer): Send/Sync are the HANDWRITTEN `unsafe impl`s at
@@ -558,11 +590,16 @@ declare_class!(
         type Ivars = ();
     }
 
+    // SAFETY: 父类 NSObject 本身实现了 NSObjectProtocol 协议（objc2 对
+    // NSObject 实例方法的协议映射），子类结构上继承该符合性。
     unsafe impl NSObjectProtocol for WeftNotifDelegate {}
 
     // The two protocol methods the plan requires (both optional in the
     // protocol, implemented here): the response route (activation) and the
     // willPresent route (foreground banner).
+    // SAFETY: 两个方法的 #[method] 选择器与 UNUserNotificationCenterDelegate
+    // 协议逐一对应、签名同 objc2-user_notifications 声明；协议方法均为
+    // optional，未实现部分走系统默认；delegate 只经 setDelegate 安装。
     unsafe impl UNUserNotificationCenterDelegate for WeftNotifDelegate {
         #[method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:)]
         fn did_receive_notification_response(

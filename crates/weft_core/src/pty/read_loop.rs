@@ -282,6 +282,8 @@ pub(super) async fn read_loop(
     // lives, so `as_raw_fd()` keeps returning the same valid descriptor.
     // (tokio 1.53.3: `AsyncFd::new` is deprecated in favor of an explicit
     // `register` — v1.20.14 R1-7.)
+    // SAFETY: 论证同上方注释——fd 是本函数持有的 owned 开启 PTY master，
+    // 移入 AsyncFd 后无人关闭/替换，register 期间描述符持续有效。
     let async_fd = match unsafe { tokio::io::unix::AsyncFd::register(fd) } {
         Ok(fd) => fd,
         Err(e) => {

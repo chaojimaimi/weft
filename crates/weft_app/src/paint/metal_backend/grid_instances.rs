@@ -74,6 +74,8 @@ impl super::MetalRenderer {
                 // (2) `resize_ring_for_usage` above guarantees the buffer is
                 // at least `instance_data_size` bytes, so the copy stays in
                 // bounds of the storage `contents()` points into.
+                // SAFETY: 两条不变量见上方注释——槽位已陈旧 ring.len() 帧
+                // （in-flight ≤ ring 长）+ 容量 ≥ instance_data_size。
                 unsafe {
                     std::ptr::copy_nonoverlapping(
                         instances.as_ptr() as *const u8,
@@ -125,6 +127,8 @@ impl super::MetalRenderer {
                 // (2) `resize_ring_for_usage` above guarantees the buffer is
                 // at least `data_size` bytes, so the copy stays in bounds of
                 // the storage `contents()` points into.
+                // SAFETY: 两条不变量见上方注释——槽位已陈旧 ring.len() 帧
+                // （in-flight ≤ ring 长）+ 容量 ≥ data_size，copy 越界不可能。
                 unsafe {
                     std::ptr::copy_nonoverlapping(
                         instances.as_ptr() as *const u8,

@@ -138,6 +138,8 @@ pub fn show_recovery_prompt(
     }
 
     // Run modally.
+    // SAFETY: runModal 是 ObjC 方法且开启模态 session，须主线程（模块头
+    // doc）；alert 是上方构造的活对象，响应按值返回 NSModalResponse。
     let response = unsafe { alert.runModal() };
 
     // Map NSModalResponse to our enum.
@@ -242,7 +244,12 @@ pub fn show_large_paste_prompt(
     headline: String,
     preview: String,
 ) -> Result<PastePromptResponse, AlertError> {
+    // SAFETY: NSAlert 是 AppKit UI 类，构造须主线程——mtm 参数即证明；
+    // objc2 类型安全构造，无裸指针。
     let alert = unsafe { NSAlert::new(mtm) };
+    // SAFETY: 段内全部是 objc2-app-kit 类型安全 setter，作用于上方刚构造
+    // 的活 alert；主线程由 mtm 保证；doc 约束（须 exec_async 调用，见
+    // FIX_RECOVERY_MODAL_SPIN）由调用方履行。
     unsafe {
         alert.setMessageText(&NSString::from_str(&headline));
         alert.setInformativeText(&NSString::from_str(&paste_alert_informative_text(
@@ -265,11 +272,15 @@ pub fn show_large_paste_prompt(
         }
     }
 
+    // SAFETY: runModal 须主线程（同 show_recovery_prompt 的论证链：mtm +
+    // 模块 doc）；alert 是本函数持有到调用点的活对象。
     Ok(paste_response_from_modal(unsafe { alert.runModal() }))
 }
 
 pub fn show_block_export_preview(mtm: MainThreadMarker, markdown: &str) -> bool {
+    // SAFETY: NSAlert 构造须主线程——mtm 即证明（objc2 类型安全构造）。
     let alert = unsafe { NSAlert::new(mtm) };
+    // SAFETY: 全部是活 alert 上的类型安全 setter；主线程由 mtm 保证。
     unsafe {
         alert.setMessageText(&NSString::from_str("Export Redacted Block"));
         alert.setInformativeText(&NSString::from_str(&export_preview_excerpt(markdown)));
@@ -277,6 +288,8 @@ pub fn show_block_export_preview(mtm: MainThreadMarker, markdown: &str) -> bool 
         alert.addButtonWithTitle(&NSString::from_str("Continue"));
         alert.addButtonWithTitle(&NSString::from_str("Cancel"));
     }
+    // SAFETY: runModal 须主线程（mtm）；活 alert，响应按值返回；1000 =
+    // 首按钮 Continue（NSAlertFirstButtonReturn）。
     (unsafe { alert.runModal() }) == 1000
 }
 
@@ -285,8 +298,10 @@ pub fn show_running_process_close_prompt(
     title: &str,
     commands: &[String],
 ) -> bool {
+    // SAFETY: NSAlert 构造须主线程——mtm 即证明（objc2 类型安全构造）。
     let alert = unsafe { NSAlert::new(mtm) };
     let info = running_process_prompt_text(commands);
+    // SAFETY: 全部是活 alert 上的类型安全 setter；主线程由 mtm 保证。
     unsafe {
         alert.setMessageText(&NSString::from_str(title));
         alert.setInformativeText(&NSString::from_str(&info));
@@ -294,6 +309,7 @@ pub fn show_running_process_close_prompt(
         alert.addButtonWithTitle(&NSString::from_str("Close Anyway"));
         alert.addButtonWithTitle(&NSString::from_str("Cancel"));
     }
+    // SAFETY: runModal 须主线程（mtm）；活 alert，响应按值返回。
     close_prompt_response_allows_close(unsafe { alert.runModal() })
 }
 
@@ -381,7 +397,10 @@ fn format_snapshot_age(secs: u64) -> String {
 /// certainty (PLAN_v1115 §M3). Esc maps to Deny (the cancel heuristic);
 /// Enter (default button) allows.
 pub fn show_osc52_read_prompt(mtm: MainThreadMarker) -> Result<bool, AlertError> {
+    // SAFETY: NSAlert 构造须主线程——mtm 即证明（objc2 类型安全构造）。
     let alert = unsafe { NSAlert::new(mtm) };
+    // SAFETY: 全部是活 alert 上的类型安全 setter（含 Esc 显式绑定）；主
+    // 线程由 mtm 保证；doc 约束（须 exec_async 调用）由调用方履行。
     unsafe {
         alert.setMessageText(&NSString::from_str("终端中的程序请求读取剪贴板"));
         alert.setInformativeText(&NSString::from_str(
@@ -402,6 +421,7 @@ pub fn show_osc52_read_prompt(mtm: MainThreadMarker) -> Result<bool, AlertError>
 
     // Button 0 = allow (NSAlertFirstButtonReturn = 1000), 1 = deny;
     // any other response fails closed to deny.
+    // SAFETY: runModal 须主线程（mtm + 模块 doc）；活 alert，响应按值返回。
     Ok(unsafe { alert.runModal() } == 1000)
 }
 

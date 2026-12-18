@@ -126,24 +126,34 @@ impl ProbeAllocator {
 // contract (probe adds no safety obligations); logging is `IN_PROBE`-guarded.
 unsafe impl GlobalAlloc for ProbeAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: 契约同 GlobalAlloc::alloc——layout 合法性由调用方按 trait
+        // 前置条件保证；原样转发 System（同一契约，含零大小的既有语义）；
+        // 探针只旁观不干预内存。
         let ptr = unsafe { System.alloc(layout) };
         self.log_large(layout.size(), ptr);
         ptr
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: 契约同 GlobalAlloc::alloc_zeroed（返回零填充内存）——
+        // layout 前置条件由调用方保证；转发 System，探针不干预。
         let ptr = unsafe { System.alloc_zeroed(layout) };
         self.log_large(layout.size(), ptr);
         ptr
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: GlobalAlloc::realloc 前置条件（ptr 须来自本分配器且
+        // layout 与分配时一致）由调用方保证；原样转发 System（同一契约），
+        // 探针只旁观。
         let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
         self.log_large(new_size, new_ptr);
         new_ptr
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: GlobalAlloc::dealloc 前置条件（ptr 来自 alloc/realloc 且
+        // layout 一致）由调用方保证；转发 System 释放，探针不干预。
         unsafe { System.dealloc(ptr, layout) };
     }
 }

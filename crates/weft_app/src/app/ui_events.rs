@@ -396,6 +396,9 @@ impl App {
         if let Some(window) = self.window.as_ref() {
             if let Ok(handle) = window.window_handle() {
                 if let winit::raw_window_handle::RawWindowHandle::AppKit(appkit) = handle.as_raw() {
+                    // SAFETY: 主线程（主事件循环的通知激活路径）；ns_view 来自 winit
+                    // RawWindowHandle，self.window 借用保证窗口存活，retain 先取引用；
+                    // makeKeyAndOrderFront 是类型安全 API（doc：无裸 msg_send）。
                     unsafe {
                         if let Some(view) = objc2::rc::Retained::retain(
                             appkit.ns_view.as_ptr().cast::<objc2_app_kit::NSView>(),
