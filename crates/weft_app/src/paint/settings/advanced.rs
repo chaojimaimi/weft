@@ -36,33 +36,14 @@ impl MetalRenderer {
         // warning suffix (silent clipboard reads by remote
         // programs). The Import / Export action rows carry the
         // "▶" glyph; those stay at rows 2/3.
-        let notify_enabled = s.notify_enabled;
-        let notify_sound = s.notify_sound;
-        let osc52_label = match s.osc52_mode {
-            weft_core::config::Osc52Mode::Default => "Default",
-            weft_core::config::Osc52Mode::Off => "Off",
-            weft_core::config::Osc52Mode::Unrestricted => "Unrestricted \u{26a0}",
-        };
-        let rows: [(&str, String); crate::settings_validation::ADVANCED_ROW_COUNT] = [
-            ("Debug Logging:", "Off".to_string()),
-            ("Experimental:", "Disabled".to_string()),
-            ("Import Config:", "\u{25b6} Open\u{2026}".to_string()),
-            ("Export Config:", "\u{25b6} Save\u{2026}".to_string()),
-            (
-                "Notify Enabled:",
-                if notify_enabled { "On" } else { "Off" }.to_string(),
-            ),
-            (
-                "Notify Threshold:",
-                format!("{} s", s.notify_threshold_secs),
-            ),
-            (
-                "Notify Sound:",
-                if notify_sound { "On" } else { "Off" }.to_string(),
-            ),
-            ("OSC52 Clipboard:", osc52_label.to_string()),
-        ];
-        for (i, (label, value)) in rows.iter().enumerate() {
+        // v1.20.22 (P1-3): rows from the shared settings_labels table.
+        let rows = crate::settings_labels::advanced_rows(
+            s.notify_enabled,
+            s.notify_threshold_secs,
+            s.notify_sound,
+            s.osc52_mode,
+        );
+        for (i, (label, value, _)) in rows.iter().enumerate() {
             let value = value.as_str();
             let row_y = content_top + i as f32 * ch;
             let is_sel = i == s.selection;

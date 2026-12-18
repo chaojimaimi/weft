@@ -475,20 +475,15 @@ impl MetalRenderer {
                     );
                 }
                 SettingsTab::Window => {
-                    let sidebar_w_str = match s.sidebar_width {
-                        Some(w) => format!("{:.0} pt", w),
-                        None => "Default".to_string(),
-                    };
-                    let rows: [(&str, String, &str); 3] = [
-                        ("Width:", format!("{} px", s.window_width), "Window Width"),
-                        (
-                            "Height:",
-                            format!("{} px", s.window_height),
-                            "Window Height",
-                        ),
-                        ("Sidebar:", sidebar_w_str, "Sidebar Width"),
-                    ];
+                    // v1.20.22 (P1-3): rows from the shared settings_labels
+                    // table (paint/AX double consumption).
+                    let rows = crate::settings_labels::window_rows(
+                        s.window_width,
+                        s.window_height,
+                        s.sidebar_width,
+                    );
                     for (i, (label, value, err_label)) in rows.iter().enumerate() {
+                        let value = value.as_str();
                         let row_y = content_top + i as f32 * ch;
                         let is_sel = i == s.selection;
                         // v1.20.21: all three Window rows are Number steps.

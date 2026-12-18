@@ -589,8 +589,10 @@ impl crate::App {
     }
 
     /// v1.7.3-C: Save the note editor buffer to the annotation store and
-    /// close the editor. Called on Enter.
-    fn commit_note_editor(&mut self) {
+    /// close the editor. Called on Enter. v1.20.22 (P1-6): `pub(crate)` so
+    /// the AX NoteSave action (accessibility_actions.rs) can run the same
+    /// commit path.
+    pub(crate) fn commit_note_editor(&mut self) {
         let target = self.note_editor.target_block_id;
         // rust-reviewer P2-2: CLONE, don't take — the Closing fade must keep
         // painting the real buffer (the note_editor.close() teardown in

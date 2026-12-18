@@ -192,7 +192,12 @@ impl crate::App {
                         );
                     }
                 }
-                Effect::CopyClipboard { text } => clipboard_copy(&text),
+                Effect::CopyClipboard { text } => {
+                    clipboard_copy(&text);
+                    // v1.20.22 (P1-7): copy success announces (audit P2-11 —
+                    // VO users had no confirmation the copy landed).
+                    self.announce("Copied", &format!("{} bytes", text.len()));
+                }
                 Effect::PersistTabs => self.save_all_tabs(),
                 Effect::PersistBlocks { blocks } => self.persist_blocks(&blocks),
                 Effect::LoadOlderBlocks => self.apply_load_older_blocks(),

@@ -8,19 +8,22 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
 use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityElement, NSAccessibilityFrameInView,
+    NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityElement,
+    NSAccessibilityFocusedUIElementChangedNotification, NSAccessibilityFrameInView,
     NSAccessibilityGroupRole, NSAccessibilityListRole, NSAccessibilityMenuItemRole,
-    NSAccessibilityMenuRole, NSAccessibilityRadioButtonRole, NSAccessibilityRowRole,
-    NSAccessibilityTabGroupRole, NSAccessibilityTextAreaRole, NSAccessibilityTextFieldRole, NSView,
+    NSAccessibilityMenuRole, NSAccessibilityPostNotification, NSAccessibilityRadioButtonRole,
+    NSAccessibilityRowRole, NSAccessibilityTabGroupRole, NSAccessibilityTextAreaRole,
+    NSAccessibilityTextFieldRole, NSView,
 };
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
 use winit::event_loop::EventLoopProxy;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
+use super::announcement::{post_announcement, AnnouncementQueue};
+use super::value::TerminalValueKey;
 use crate::accessibility_model::{
     role_exposes_text_value, stable_id, structure_changed, AccessibilityAction, AccessibilityNode,
-    BlockTextKey,
 };
 use crate::scene::SemanticRole;
 use crate::AppEvent;
@@ -45,6 +48,9 @@ pub(super) struct ElementIvars {
     generation: Cell<u64>,
     node_id: u64,
     pressable: Cell<bool>,
+    /// v1.20.22 (P1-5): the node's caret line within its value (-1 = none),
+    /// answered on `accessibilityInsertionPointLineNumber`.
+    insertion_line: Cell<isize>,
 }
 
 declare_class!(
@@ -88,6 +94,16 @@ declare_class!(
                 })
                 .into()
         }
+
+        /// v1.20.22 (P1-5, PLAN_v12022 §3.5): the caret's line index within
+        /// this node's FULL value (not a grid row). -1 means "no insertion
+        /// point" — AppKit's AX client hides the attribute for negatives
+        /// (the standard NSAccessibility contract for number attributes
+        /// without a value).
+        #[method(accessibilityInsertionPointLineNumber)]
+        fn accessibility_insertion_point_line_number(&self) -> isize {
+            self.ivars().insertion_line.get()
+        }
     }
 );
 
@@ -97,6 +113,7 @@ impl WeftAccessibilityElement {
             generation: Cell::new(generation),
             node_id: stable_id(&node.id),
             pressable: Cell::new(node.action.is_some()),
+            insertion_line: Cell::new(node.insertion_line.map_or(-1, |line| line as isize)),
         });
         unsafe { msg_send_id![super(this), init] }
     }
@@ -109,14 +126,29 @@ pub(crate) struct AccessibilityBridge {
     pub(super) generation: u64,
     pub(super) previous_scale: f64,
     pub(super) previous_height: f32,
-    pub(super) block_text_key: Option<BlockTextKey>,
+    pub(super) block_text_key: Option<TerminalValueKey>,
     pub(super) block_text: String,
+    /// v1.20.22 (P1-5): the cached assembly's prompt-line anchor — maps the
+    /// editor caret into the full-value line space.
+    pub(super) prompt_line_start: Option<usize>,
     /// v1.14.2 (A4): fingerprint of the tree currently installed in AppKit
     /// and the instant it was built — the two `accessibility/key.rs` gates
     /// compare against these. Updated ONLY on an actual build (a throttled
     /// change must stay pending so a later frame rebuilds).
     pub(super) ax_key: Option<super::key::AccessibilityKey>,
     pub(super) ax_built_at: Option<std::time::Instant>,
+    /// v1.20.22 (P1-7): pending AX announcements (title, body). Mutation
+    /// sites enqueue; the redraw path drains via `drain_announcements` —
+    /// the real NSAccessibilityAnnouncement post.
+    pub(crate) announcements: AnnouncementQueue,
+    /// v1.20.22 (P0-1): the node id the AX focus last landed on — focus
+    /// MIGRATION detection for the FocusedUIElementChanged notification.
+    pub(super) focused_node_id: Option<u64>,
+    /// v1.20.22 (P0-1): whether the app-level
+    /// `accessibilityApplicationFocusedUIElement` fallback was engaged
+    /// (probe-adjudicated: the default setter path did not resolve
+    /// AXFocusedUIElement past the window on this AppKit build).
+    pub(super) app_focus_fallback: bool,
 }
 
 impl AccessibilityBridge {
@@ -209,11 +241,22 @@ impl AccessibilityBridge {
                     &view,
                     view_space_frame(node.bounds, scale),
                 ));
+                // v1.20.22 (P1-5): the caret line rides the element ivar
+                // (the AX client reads accessibilityInsertionPointLineNumber).
+                element
+                    .ivars()
+                    .insertion_line
+                    .set(node.insertion_line.map_or(-1, |line| line as isize));
                 let state = NSString::from_str(&node.state);
                 if role_exposes_text_value(&node.role) {
                     let value: &AnyObject = &*((&*state as *const NSString).cast::<AnyObject>());
                     element.setAccessibilityValue(Some(value));
-                    element.setAccessibilityValueDescription(None);
+                    // v1.20.22 (P1-5, PLAN_v12022 §3.5): the old rule
+                    // force-cleared valueDescription on text roles; the new
+                    // contract = "no selection → cleared, selection → the
+                    // selected text".
+                    let selection = node.selected_text.as_deref().map(NSString::from_str);
+                    element.setAccessibilityValueDescription(selection.as_deref());
                     element.setAccessibilitySelected(false);
                 } else {
                     element.setAccessibilityValue(None);
@@ -222,6 +265,64 @@ impl AccessibilityBridge {
                     );
                     element.setAccessibilitySelected(node.state.contains("selected"));
                 }
+                // v1.20.22 (P0-1, PLAN_v12022 §1.4): the focus channel —
+                // the setter path. The snapshot stamps exactly one node;
+                // `false` on every element each sync keeps stale focus from
+                // surviving a re-target.
+                element.setAccessibilityFocused(node.focused);
+            }
+
+            // v1.20.22 (P0-1): focus migration. ORDER (rust-reviewer 顺手
+            // fix): the app-level resolution override is SET FIRST, then the
+            // FocusedUIElementChanged notification is POSTED — an AT client
+            // re-resolving on the notification must already see the new
+            // override, not a stale one.
+            let focused_now = nodes
+                .iter()
+                .find(|node| node.focused)
+                .map(|node| stable_id(&node.id));
+            // App-level resolution fallback (PLAN_v12022 §1.4). PROBE
+            // ADJUDICATION (first probe round): the default resolution
+            // reached only the root Group "Weft terminal window", never the
+            // element — the fallback is justified. The override point is the
+            // APPLICATION's AX element (NSApp), NOT the content view: an
+            // earlier view-receiver attempt made the AX server resolve
+            // AXFocusedUIElement to the AXApplication itself (probe
+            // finding, first fallback round) — the documented receiver is
+            // the app. 顺手 fix: a no-match snapshot (all false) clears a
+            // previously-installed override — a stale pointer to a removed
+            // element must not survive.
+            if let Some(id) = focused_now {
+                if let Some(element) = self.elements.get(&id) {
+                    if let Some(mtm) = objc2_foundation::MainThreadMarker::new() {
+                        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+                        let element_object: &AnyObject = &*(element.as_ref()
+                            as *const WeftAccessibilityElement)
+                            .cast::<AnyObject>();
+                        app.setAccessibilityApplicationFocusedUIElement(Some(element_object));
+                        self.app_focus_fallback = true;
+                    }
+                }
+            } else if self.app_focus_fallback {
+                if let Some(mtm) = objc2_foundation::MainThreadMarker::new() {
+                    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+                    app.setAccessibilityApplicationFocusedUIElement(None);
+                    self.app_focus_fallback = false;
+                }
+            }
+            if focused_now != self.focused_node_id {
+                if let Some(node) = nodes.iter().find(|node| node.focused) {
+                    if let Some(element) = self.elements.get(&stable_id(&node.id)) {
+                        let element_object: &AnyObject = &*(element.as_ref()
+                            as *const WeftAccessibilityElement)
+                            .cast::<AnyObject>();
+                        let _: () = NSAccessibilityPostNotification(
+                            element_object,
+                            NSAccessibilityFocusedUIElementChangedNotification,
+                        );
+                    }
+                }
+                self.focused_node_id = focused_now;
             }
 
             if structure_changed {
@@ -257,6 +358,19 @@ impl AccessibilityBridge {
             self.previous_height = viewport_height;
         } else if result.is_err() {
             tracing::warn!("failed to update AppKit accessibility tree");
+        }
+    }
+
+    /// v1.20.22 (P1-7): post every pending announcement and clear the
+    /// queue. Called from the redraw path BEFORE the rebuild gates so an
+    /// announcement is never held hostage by the 50ms rebuild throttle.
+    pub(crate) fn drain_announcements(&mut self) {
+        let drained = self.announcements.drain();
+        for (title, body) in drained {
+            let text = super::announcement::announcement_text(&title, &body);
+            if !post_announcement(&text) {
+                tracing::debug!(%text, "ax announcement post failed");
+            }
         }
     }
 }

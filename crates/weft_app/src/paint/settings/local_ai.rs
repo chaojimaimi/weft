@@ -41,8 +41,6 @@ impl MetalRenderer {
         } else {
             s.ai.model
         };
-        let max_tokens_str = format!("{}", s.ai.max_tokens);
-        let timeout_str = format!("{} s", s.ai.timeout_secs);
         let cmd_gen_str = if s.ai.enable_command_generation {
             "On"
         } else {
@@ -64,17 +62,21 @@ impl MetalRenderer {
         // Rows 0-6 use the standard row helper. Row 7 is an
         // action button — rendered with the same helper but with
         // a "▶" glyph value (matching Advanced's Import/Export).
-        let row_specs: [(&str, &str); 8] = [
-            ("Enabled:", enabled_str),
-            ("Model:", model_str),
-            ("URL:", s.ai.base_url),
-            ("Max Tokens:", &max_tokens_str),
-            ("Timeout:", &timeout_str),
-            ("Cmd Generation:", cmd_gen_str),
-            ("Error Diagnosis:", err_diag_str),
-            ("Test Connection:", test_str),
-        ];
-        for (i, (label, value)) in row_specs.iter().enumerate() {
+        // v1.20.22 (P1-3): rows from the shared settings_labels table; the
+        // dynamic in-flight "…" Test value stays local (transient state,
+        // not part of the draft the AX stamp reads).
+        let row_specs = crate::settings_labels::local_ai_rows(
+            enabled_str == "On",
+            model_str,
+            s.ai.base_url,
+            s.ai.max_tokens,
+            u64::from(s.ai.timeout_secs),
+            cmd_gen_str == "On",
+            err_diag_str == "On",
+        );
+        for (i, (label, value, _)) in row_specs.iter().enumerate() {
+            // The action row's in-flight glyph overrides the table value.
+            let value = if i == 7 { test_str } else { value.as_str() };
             let row_y = content_top + i as f32 * ch;
             let is_sel = i == s.selection;
             self.push_settings_row(

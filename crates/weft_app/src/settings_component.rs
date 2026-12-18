@@ -238,6 +238,31 @@ pub(crate) fn build_settings_scene(
     cell_h: f32,
     profile_count: usize,
 ) -> Scene<SettingsTarget> {
+    build_settings_scene_with_labels(
+        layout,
+        tabs,
+        active_tab,
+        row_window,
+        cell_h,
+        profile_count,
+        &[],
+    )
+}
+
+/// v1.20.22 (P1-3): the labels-aware variant — the snapshot passes the
+/// Keybindings views' labels (the one dynamic family; see
+/// `settings_labels::keybinding_row_label`). The base `build_settings_scene`
+/// delegates with an empty slice (test/acceptance callers unchanged).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_settings_scene_with_labels(
+    layout: &SettingsLayout,
+    tabs: &[SettingsTab],
+    active_tab: SettingsTab,
+    row_window: (usize, usize, usize),
+    cell_h: f32,
+    profile_count: usize,
+    keybinding_labels: &[String],
+) -> Scene<SettingsTarget> {
     let (theme_count, content_row_count, content_row_start) = row_window;
     let mut scene = Scene::default();
     let [box_x0, _box_y0, _box_x1, _box_y1] = layout.box_rect;
@@ -396,9 +421,24 @@ pub(crate) fn build_settings_scene(
                 row_rect,
                 SettingsTarget::ContentRow(row),
             ));
+            // v1.20.22 (P1-3): the label comes from the shared
+            // settings_labels table (the same source the paint layer
+            // consumes) — the "Setting row N" placeholder is gone.
+            // Keybindings rows use the views' labels (dynamic family);
+            // anything beyond the table falls back to a neutral static.
+            let label = if active_tab == SettingsTab::Keybindings {
+                keybinding_labels
+                    .get(row)
+                    .cloned()
+                    .unwrap_or_else(|| "Keybinding".to_string())
+            } else {
+                crate::settings_labels::row_label(active_tab, row, theme_count)
+                    .unwrap_or("Setting")
+                    .to_string()
+            };
             scene.semantics.push(SemanticNode {
                 role: SemanticRole::ListItem,
-                label: format!("Setting row {}", row + 1),
+                label,
                 bounds: row_rect,
                 focus: Some(FocusId::Settings),
                 state: String::new(),
@@ -473,7 +513,8 @@ pub(crate) fn build_settings_scene(
         }
         // v1.11.5 (PLAN_v1115 §M8): rows 4..ADVANCED_ROW_COUNT are the new
         // notification / clipboard rows — clickable like standard rows
-        // (select; then ←/→ adjusts; Enter saves).
+        // (select; then ←/→ adjusts; Enter saves). v1.20.22 (P1-3): labels
+        // from the shared table.
         for row in 4..crate::settings_validation::ADVANCED_ROW_COUNT {
             let row_y = layout.content_top + row as f32 * cell_h;
             let row_rect: Rect = [layout.content_x0, row_y, layout.content_x1, row_y + cell_h];
@@ -483,7 +524,9 @@ pub(crate) fn build_settings_scene(
             ));
             scene.semantics.push(SemanticNode {
                 role: SemanticRole::ListItem,
-                label: format!("Setting row {}", row + 1),
+                label: crate::settings_labels::row_label(active_tab, row, theme_count)
+                    .unwrap_or("Setting")
+                    .to_string(),
                 bounds: row_rect,
                 focus: Some(FocusId::Settings),
                 state: String::new(),

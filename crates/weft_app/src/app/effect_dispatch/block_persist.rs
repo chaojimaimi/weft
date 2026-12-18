@@ -166,6 +166,9 @@ impl crate::App {
     /// v1.12.25 (audit 3-B, P1-05): `pub(crate)` so the palette workflow
     /// arms can surface DB read failures on the same toast channel.
     pub(crate) fn show_block_history_toast(&mut self, message: &str) {
+        // v1.20.22 (P1-7): the generic toast funnel announces (covers the
+        // load-older footer feedback AND the palette DB-error arm).
+        self.announce("History", message);
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.set_paste_toast(Some((message.to_string(), std::time::Instant::now())));
         }
@@ -184,10 +187,10 @@ mod tests {
     #[test]
     fn load_older_footer_decision_truth_table() {
         use crate::panel_component::{FOOTER_FEEDBACK_ERROR, FOOTER_FEEDBACK_EXHAUSTED};
-        // Loaded: count message, no exhausted burn.
+        // Loaded: count message, no exhausted burn (v1.20.22 P1-8 English).
         assert_eq!(
             load_older_footer_decision(LoadOlderOutcome::Loaded(7)),
-            Some(("已加载 7 条".to_string(), false))
+            Some(("Loaded 7 more".to_string(), false))
         );
         // StoreEmpty: the hint AND the exhausted burn (the only burn arm).
         assert_eq!(
@@ -205,8 +208,10 @@ mod tests {
             Some((FOOTER_FEEDBACK_ERROR.to_string(), false))
         );
         // The exhausted message must be exactly the shared constant (both
-        // hint arms share it — no third literal to drift).
-        assert_eq!(FOOTER_FEEDBACK_EXHAUSTED, "没有更早的历史");
-        assert_eq!(FOOTER_FEEDBACK_ERROR, "读取历史失败");
+        // hint arms share it — no third literal to drift). v1.20.22 (P1-8):
+        // the English sweep is pinned so a future relabel is deliberate.
+        assert_eq!(FOOTER_FEEDBACK_EXHAUSTED, "No older history");
+        assert_eq!(FOOTER_FEEDBACK_ERROR, "Failed to load history");
+        assert_eq!(crate::panel_component::FOOTER_LABEL, "Load older commands");
     }
 }

@@ -15,6 +15,17 @@ pub(crate) enum FocusId {
     Settings,
     SidebarSearch,
     ContextMenu,
+    /// v1.20.22 (P0-1, PLAN_v12022 §1.1): the terminal's prompt text area —
+    /// the AX-side landing spot for the base/editor state so VoiceOver
+    /// follows typing. Produced only by the AX focus core
+    /// (`accessibility::focus::resolve_focus_id`); the keyboard truth core
+    /// (`command_surface::compute_current_focus`) intentionally keeps
+    /// returning `Tab(active)` (P2-2: its truth table is pinned by the
+    /// modal save/restore consumers).
+    Terminal,
+    /// v1.20.22 (P1-6, PLAN_v12022 §1.1): the inline note editor's text
+    /// field — the AX focus lands there while the note modal is open.
+    Note,
 }
 
 #[derive(Clone, Debug, PartialEq)]

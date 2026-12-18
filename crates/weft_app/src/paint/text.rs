@@ -417,12 +417,25 @@ mod footer_glyph_probe {
             .collect()
     }
 
+    /// v1.20.22 (P1-8, PLAN_v12022 §3.6): the footer label is English and
+    /// its glyphs are in the CONSTRUCTION warm list (atlas_warmup consumes
+    /// the constant). The probe family re-pins the warm contract against
+    /// the new reality:
+    /// - lookup-only: an UNWARMED string emits nothing (the OLD Chinese
+    ///   label is the fixture — its glyphs left no other warm list, so a
+    ///   fresh atlas carries none);
+    /// - partial warm: exactly the warmed glyphs emit, at their true slots
+    ///   (mixed-script fixture: warmed ASCII + unwarmed CJK);
+    /// - full warm: the REAL label emits one quad per glyph at its own
+    ///   column slot — the vertex-layer twin of the warm-list contract
+    ///   (a warm-list/constant drift is exactly what went red here).
     #[test]
-    fn fresh_atlas_footer_label_emits_zero_quads() {
+    fn unwarmed_string_emits_zero_quads() {
         let Some(renderer) = headless() else {
             return;
         };
-        let label = crate::panel_component::FOOTER_LABEL;
+        // The pre-v1.20.22 Chinese label — nothing else warms these glyphs.
+        let label = "加载更早";
         for ch in label.chars() {
             assert!(
                 renderer.atlas.get(ch).is_none(),
@@ -437,76 +450,77 @@ mod footer_glyph_probe {
         );
     }
 
+    /// Partial-warm contract: a mixed-script run emits ONLY its warmed
+    /// glyphs, each at its true CELL slot (ASCII = 1 col, CJK = 2 cols).
+    /// "L加o" → L@cell0, o@cell3 (加 advances the pen 2 cells, unwarmed).
     #[test]
-    fn only_geng_warmed_emits_single_quad_at_third_slot() {
+    fn partially_warmed_mixed_run_emits_only_warmed_glyphs_at_true_slots() {
         let Some(mut renderer) = headless() else {
             return;
         };
         renderer
             .atlas
-            .get_or_rasterize('更', crate::glyph::GlyphStyle::REGULAR)
-            .expect("更 must rasterize via the CJK ladder");
-        for ch in "加载早".chars() {
-            assert!(
-                renderer.atlas.get(ch).is_none(),
-                "{ch} unexpectedly present; fixture requires only 更 warmed"
-            );
-        }
+            .get_or_rasterize('L', crate::glyph::GlyphStyle::REGULAR)
+            .expect("L must rasterize via the latin ladder");
+        renderer
+            .atlas
+            .get_or_rasterize('o', crate::glyph::GlyphStyle::REGULAR)
+            .expect("o must rasterize via the latin ladder");
+        assert!(
+            renderer.atlas.get('加').is_none(),
+            "fixture requires 加 unwarmed"
+        );
         let x0 = 100.0;
         let cw = renderer.cell_width() as f32;
         let mut verts = Vec::new();
-        renderer.push_text(
-            &mut verts,
-            x0,
-            50.0,
-            crate::panel_component::FOOTER_LABEL,
-            [1.0; 4],
-            64,
-        );
+        renderer.push_text(&mut verts, x0, 50.0, "L加o", [1.0; 4], 64);
         let xs = quad_x0s(&verts);
         assert_eq!(
             xs.len(),
-            1,
-            "exactly the warmed glyph emits; got x0s={xs:?}"
+            2,
+            "exactly the warmed glyphs emit; got x0s={xs:?}"
         );
-        let expected = x0 + 4.0 * cw; // 加(2列)+载(2列) 的步进保留在 更 之前
+        assert!((xs[0] - x0).abs() < 0.5, "cell 0: {} vs {}", xs[0], x0);
+        let expected = x0 + 3.0 * cw; // L(1 cell) + 加(2 cells) before o
         assert!(
-            (xs[0] - expected).abs() < 0.5,
-            "surviving glyph keeps its true slot: {} vs {}",
-            xs[0],
+            (xs[1] - expected).abs() < 0.5,
+            "cell 3: {} vs expected {}",
+            xs[1],
             expected
         );
     }
 
-    /// v1.14.4 (批A A1)：四字全部预热 → 恰 4 个 quad，且各自落在真实
-    /// 列槽位（x = x0 + {0,2,4,6}×cw，CJK 每字 2 列）。与上面两个测试
-    /// 共同钉死预热契约：零预热零 quad / 部分预热部分 quad / 全预热全 quad。
-    /// A1 落地后 warm_atlas 的 panel 分支会预热 FOOTER_LABEL 全部四字，
-    /// 本测试即为该契约的顶点层等价物。
+    /// Full-warm contract on the REAL label: every glyph lands on its own
+    /// column slot — INCLUDING spaces, which the warm list covers with the
+    /// blank glyph (19 chars = 19 quads; pinned by this test's count). The
+    /// construction warm list must cover the whole label — a
+    /// constant/warm-list drift makes this red (the lone-「更」artifact
+    /// class).
     #[test]
-    fn fully_warmed_footer_label_emits_four_quads_at_true_slots() {
-        let Some(mut renderer) = headless() else {
+    fn construction_warm_list_covers_footer_label_at_true_slots() {
+        let Some(renderer) = headless() else {
             return;
         };
         let label = crate::panel_component::FOOTER_LABEL;
-        for ch in label.chars() {
-            renderer
-                .atlas
-                .get_or_rasterize(ch, crate::glyph::GlyphStyle::REGULAR)
-                .expect("footer label glyph must rasterize via the CJK ladder");
-        }
+        let glyph_slots: Vec<usize> = (0..label.chars().count()).collect();
         let x0 = 100.0;
         let cw = renderer.cell_width() as f32;
         let mut verts = Vec::new();
         renderer.push_text(&mut verts, x0, 50.0, label, [1.0; 4], 64);
         let xs = quad_x0s(&verts);
-        assert_eq!(xs.len(), 4, "every warmed glyph emits; got x0s={xs:?}");
-        for (slot, &x) in xs.iter().enumerate() {
-            let expected = x0 + (2 * slot) as f32 * cw;
+        assert_eq!(
+            xs.len(),
+            glyph_slots.len(),
+            "every label glyph must be warm-listed; got {} of {} quads",
+            xs.len(),
+            glyph_slots.len()
+        );
+        for (quad, &slot) in xs.iter().zip(&glyph_slots) {
+            let expected = x0 + slot as f32 * cw;
             assert!(
-                (x - expected).abs() < 0.5,
+                (quad - expected).abs() < 0.5,
                 "slot {slot}: {} vs expected {}",
-                x,
+                quad,
                 expected
             );
         }

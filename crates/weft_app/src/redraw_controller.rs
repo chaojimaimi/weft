@@ -749,6 +749,11 @@ impl App {
         tab.clear_background_grid_dirty(active_pane_id);
         self.sessions.set_prev_drawn_tab(active);
         self.update_accessibility_tree();
+        // v1.20.22 (PLAN_v12022 §5): AX audit probe hook — inert unless
+        // WEFT_AX_PROBE_STATE is set; debug builds only (the module's own
+        // items are cfg'd out of release, so the call site must be too).
+        #[cfg(debug_assertions)]
+        crate::ax_audit_probe::tick(self);
 
         // No busy-loop redraw here: the PTY reader thread and the
         // cursor-blink timer wake the loop via `AppEvent::Wake`

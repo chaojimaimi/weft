@@ -99,6 +99,13 @@ pub(crate) fn paste_toast_expired(shown_at: std::time::Instant, now: std::time::
     now.duration_since(shown_at) >= PASTE_TOAST_TTL
 }
 
+/// v1.20.22 (rust-reviewer gate 2): the paste toast/announcement text, one
+/// source for BOTH the toast and the AX announcement (they must read the
+/// same words — the announcement is the toast for VO users).
+pub(super) fn paste_announcement_text(byte_len: usize) -> String {
+    format!("已粘贴 {}", format_byte_count(byte_len))
+}
+
 impl crate::App {
     /// Read the system clipboard (synchronous — NSPasteboard has AppKit main
     /// thread affinity) and apply the text to `tab`. Editor mode inserts into
@@ -316,11 +323,12 @@ impl crate::App {
             .unwrap_or(false);
         self.apply_paste_text(tab, text);
         if paste_toast_eligible(text.len(), text.chars().count(), threshold_kib, editor_mode) {
+            // v1.20.22 (P1-7): the paste toast announces (toast body only —
+            // the bare title would double-speak the same words).
+            let message = paste_announcement_text(text.len());
+            self.announce("", &message);
             if let Some(renderer) = self.renderer.as_mut() {
-                renderer.set_paste_toast(Some((
-                    format!("已粘贴 {}", format_byte_count(text.len())),
-                    std::time::Instant::now(),
-                )));
+                renderer.set_paste_toast(Some((message, std::time::Instant::now())));
             }
             self.request_redraw();
         }
@@ -390,5 +398,38 @@ impl crate::App {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod paste_announcement_tests {
+    use super::paste_announcement_text;
+    use crate::accessibility::AccessibilityBridge;
+
+    /// rust-reviewer gate 2: the paste announcement SEAM contract — when a
+    /// paste toast shows, the bridge queue holds EXACTLY ONE entry and its
+    /// text is the toast text verbatim (the site's `announce("", text)` +
+    /// `set_paste_toast(text)` pairing, pinned here at the queue level the
+    /// drain posts from).
+    #[test]
+    fn paste_show_enqueues_exactly_one_matching_entry() {
+        let mut bridge = AccessibilityBridge::default();
+        let text = paste_announcement_text(2048);
+        // The site's enqueue shape (bare body — a "Paste:" prefix would
+        // double-speak the same words).
+        bridge.announcements.enqueue("", &text);
+        assert_eq!(bridge.announcements.len(), 1, "恰一条");
+        assert_eq!(
+            bridge.announcements.pending(),
+            &[("".to_string(), text.clone())]
+        );
+        // The toast the user SEES carries the same words (the site passes
+        // `message` to both the queue and the renderer — pinned via the
+        // shared formatter; the "bare body" shaping contract lives in
+        // accessibility::announcement's own tests).
+        assert_eq!(
+            text,
+            format!("已粘贴 {}", weft_core::input::format_byte_count(2048))
+        );
     }
 }

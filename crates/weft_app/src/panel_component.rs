@@ -15,21 +15,26 @@ use crate::scene::{HitRegion, Scene, SemanticNode, SemanticRole};
 /// atlas warm-up (renderer/atlas_warmup.rs) must all render the SAME string.
 /// Three independent literals were the root cause of the lone-「更」footer
 /// artifact (footer-label-glyph-warmup-forensics).
-pub(crate) const FOOTER_LABEL: &str = "加载更早";
+/// v1.20.22 (P1-8, PLAN_v12022 §3.6): English — an English-locale
+/// VoiceOver run was reading a lone Chinese phrase among all-English
+/// labels; the warm list (atlas_warmup.rs) consumes this constant and
+/// follows automatically.
+pub(crate) const FOOTER_LABEL: &str = "Load older commands";
 
 /// v1.15.0 (T3, PLAN_v1150): the footer's one-shot feedback messages.
 /// `block_persist.rs` writes them into `Tab::footer_feedback`; paint/panel.rs
 /// shows them in place of [`FOOTER_LABEL`] for 3s. The success form is
-/// prefix + count + suffix ("已加载 12 条"). The atlas warm-up must
-/// rasterize ALL of these glyphs plus [`FOOTER_FEEDBACK_DIGITS`] — 读/取/失/败
-/// appear in no other warm list, and an unwarmed glyph is silently skipped
-/// by push_text (the lone-「更」footer artifact,
-/// footer-label-glyph-warmup-forensics).
-pub(crate) const FOOTER_FEEDBACK_LOADED_PREFIX: &str = "已加载 ";
-pub(crate) const FOOTER_FEEDBACK_LOADED_SUFFIX: &str = " 条";
-pub(crate) const FOOTER_FEEDBACK_EXHAUSTED: &str = "没有更早的历史";
-pub(crate) const FOOTER_FEEDBACK_ERROR: &str = "读取历史失败";
-/// Digit coverage for the "已加载 N 条" count (warm-up list, not paint).
+/// prefix + count + suffix ("Loaded 12 more"). The atlas warm-up must
+/// rasterize ALL of these glyphs plus [`FOOTER_FEEDBACK_DIGITS`] —
+/// v1.15.0's CJK glyphs appeared in no other warm list, and an unwarmed
+/// glyph is silently skipped by push_text (the lone-「更」footer artifact,
+/// footer-label-glyph-warmup-forensics). v1.20.22 (P1-8): same English
+/// sweep as [`FOOTER_LABEL`] (avoid a half-English footer).
+pub(crate) const FOOTER_FEEDBACK_LOADED_PREFIX: &str = "Loaded ";
+pub(crate) const FOOTER_FEEDBACK_LOADED_SUFFIX: &str = " more";
+pub(crate) const FOOTER_FEEDBACK_EXHAUSTED: &str = "No older history";
+pub(crate) const FOOTER_FEEDBACK_ERROR: &str = "Failed to load history";
+/// Digit coverage for the "Loaded N more" count (warm-up list, not paint).
 pub(crate) const FOOTER_FEEDBACK_DIGITS: &str = "0123456789";
 
 /// v1.15.0 (T3): footer label + dim-state policy, pure so the truth table is
@@ -129,7 +134,8 @@ pub(crate) fn panel_target_at(scene: &Scene<PanelTarget>, x: f32, y: f32) -> Opt
 #[cfg(test)]
 mod tests {
     use super::{
-        build_panel_scene, footer_label_and_dim, panel_target_at, PanelTarget, FOOTER_LABEL,
+        build_panel_scene, footer_label_and_dim, panel_target_at, PanelTarget,
+        FOOTER_FEEDBACK_EXHAUSTED, FOOTER_LABEL,
     };
 
     const PANEL_RECT: [f32; 4] = [0.0, 28.0, 240.0, 700.0];
@@ -190,13 +196,13 @@ mod tests {
     /// Fresh feedback swaps the visible label; dim unaffected by feedback.
     #[test]
     fn footer_label_feedback_swaps_visible_text() {
-        let (label, dim) = footer_label_and_dim(Some("已加载 12 条"), false);
-        assert_eq!(label, "已加载 12 条");
+        let (label, dim) = footer_label_and_dim(Some("Loaded 12 more"), false);
+        assert_eq!(label, "Loaded 12 more");
         assert!(!dim);
         // The exhausted ruling dims whatever is on the label (feedback and
         // exhausted can co-occur: the empty-store click sets both).
-        let (label, dim) = footer_label_and_dim(Some("没有更早的历史"), true);
-        assert_eq!(label, "没有更早的历史");
+        let (label, dim) = footer_label_and_dim(Some(FOOTER_FEEDBACK_EXHAUSTED), true);
+        assert_eq!(label, FOOTER_FEEDBACK_EXHAUSTED);
         assert!(dim);
     }
 

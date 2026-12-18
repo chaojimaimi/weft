@@ -101,6 +101,23 @@ impl App {
                 self.close_palette();
                 self.request_redraw();
             }
+            // v1.20.22 (P1-6, PLAN_v12022 §3.4): the note editor's typed
+            // Save/Cancel — the Enter/Esc twins. The interactive gate keeps
+            // a stale press mid-fade from committing an already-closed card
+            // (the palette P2-3 discipline).
+            AccessibilityAction::NoteSave => {
+                if !self.note_editor.interactive() {
+                    return;
+                }
+                self.commit_note_editor();
+            }
+            AccessibilityAction::NoteCancel => {
+                if !self.note_editor.interactive() {
+                    return;
+                }
+                self.begin_note_close();
+                self.reset_ime_context("note editor closed");
+            }
         }
     }
 }

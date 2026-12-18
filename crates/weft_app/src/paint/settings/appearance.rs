@@ -118,39 +118,15 @@ impl MetalRenderer {
 
         // Adjustment rows: Logo Variant, Font Family, Font Size, Line Height,
         // Opacity, Semantic Colors toggle.
-        let semantic_label = if s.semantic_output_enabled {
-            "On"
-        } else {
-            "Off"
-        };
-        let adj_rows: [(String, String, &str); 6] = [
-            (
-                "Variant:".to_string(),
-                s.logo_variant.label().to_string(),
-                "",
-            ),
-            ("Font:".to_string(), s.font_family.to_string(), ""),
-            (
-                "Size:".to_string(),
-                format!("{:.1} pt", s.font_size),
-                "Font Size",
-            ),
-            (
-                "Line:".to_string(),
-                format!("{:.2}", s.line_height),
-                "Line Height",
-            ),
-            (
-                "Opacity:".to_string(),
-                format!("{:.2}", s.window_opacity),
-                "Window Opacity",
-            ),
-            (
-                "Semantic:".to_string(),
-                semantic_label.to_string(),
-                "Semantic Output",
-            ),
-        ];
+        // v1.20.22 (P1-3): rows from the shared settings_labels table.
+        let adj_rows = crate::settings_labels::appearance_adjustment_rows(
+            s.logo_variant.label(),
+            s.font_family,
+            s.font_size,
+            s.line_height,
+            s.window_opacity,
+            s.semantic_output_enabled,
+        );
         for (i, (label, value, err_label)) in adj_rows.iter().enumerate() {
             let row_idx = theme_count + i;
             let row_y = content_top + row_idx as f32 * ch;

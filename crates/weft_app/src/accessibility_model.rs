@@ -6,27 +6,24 @@ use crate::scene::{SemanticNode, SemanticRole};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum AccessibilityAction {
-    PressPoint { x: f64, y: f64 },
+    PressPoint {
+        x: f64,
+        y: f64,
+    },
     NewTab,
     SwitchSession(u64),
-    ContextMenuItem { session_id: u64, index: usize },
+    ContextMenuItem {
+        session_id: u64,
+        index: usize,
+    },
     PaletteEntry(String),
     PaletteTheme(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BlockTextKey {
-    pub(crate) session_id: u64,
-    pub(crate) block_count: usize,
-    pub(crate) last_output_len: usize,
-    pub(crate) live_output_len: usize,
-    pub(crate) scroll: usize,
-    pub(crate) editor_hash: u64,
-    pub(crate) cwd_hash: u64,
-    pub(crate) git_branch_hash: u64,
-    pub(crate) fold_hash: u64,
-    pub(crate) width_bits: u32,
-    pub(crate) height_bits: u32,
+    /// v1.20.22 (P1-6, PLAN_v12022 §3.4): commit the note editor (the
+    /// Enter twin) — typed so the AX press cannot stale-route through the
+    /// mouse router while the card is fading.
+    NoteSave,
+    /// v1.20.22 (P1-6): cancel the note editor (the Esc twin).
+    NoteCancel,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +35,18 @@ pub(crate) struct AccessibilityNode {
     pub(crate) bounds: [f32; 4],
     pub(crate) state: String,
     pub(crate) action: Option<AccessibilityAction>,
+    /// v1.20.22 (P0-1, PLAN_v12022 §1.3): the AX focus channel. Snapshot
+    /// assembly stamps exactly one `true` (or all `false` — no match → no
+    /// focus change) via `accessibility::focus::resolve_focused_node`; the
+    /// bridge turns it into `setAccessibilityFocused(true)`.
+    pub(crate) focused: bool,
+    /// v1.20.22 (P1-5, PLAN_v12022 §3.5): the caret's line index within the
+    /// node's full value (NOT a grid row) — exposed as
+    /// `AXInsertionPointLineNumber`. `None` when the node has no caret.
+    pub(crate) insertion_line: Option<usize>,
+    /// v1.20.22 (P1-5): the selected text, written to valueDescription when
+    /// present ("no selection → cleared" contract, bridge.rs:216 rule).
+    pub(crate) selected_text: Option<String>,
 }
 
 impl AccessibilityNode {
@@ -58,6 +67,9 @@ impl AccessibilityNode {
                 x: f64::from((node.bounds[0] + node.bounds[2]) * 0.5),
                 y: f64::from((node.bounds[1] + node.bounds[3]) * 0.5),
             }),
+            focused: false,
+            insertion_line: None,
+            selected_text: None,
         }
     }
 }
@@ -139,7 +151,18 @@ fn same_action_identity(
             Some(AccessibilityAction::PressPoint { .. }),
             Some(AccessibilityAction::PressPoint { .. }),
         )
-        | (Some(AccessibilityAction::NewTab), Some(AccessibilityAction::NewTab)) => true,
+        | (Some(AccessibilityAction::NewTab), Some(AccessibilityAction::NewTab))
+        // v1.20.22 (P1-6): the typed note actions carry no payload — their
+        // identity is the variant itself (same rule as NewTab).
+        | (
+            Some(AccessibilityAction::NoteSave),
+            Some(AccessibilityAction::NoteSave),
+        )
+        | (
+            Some(AccessibilityAction::NoteCancel),
+            Some(AccessibilityAction::NoteCancel),
+        )
+        => true,
         (
             Some(AccessibilityAction::SwitchSession(left)),
             Some(AccessibilityAction::SwitchSession(right)),

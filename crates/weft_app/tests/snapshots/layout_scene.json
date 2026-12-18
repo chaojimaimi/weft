@@ -322,7 +322,7 @@
               591.0
             ],
             "focus": null,
-            "label": "加载更早",
+            "label": "Load older commands",
             "role": "Button",
             "state": ""
           }
@@ -998,7 +998,7 @@
               377.6
             ],
             "focus": "Settings",
-            "label": "Setting row 12",
+            "label": "Variant:",
             "role": "ListItem",
             "state": ""
           },
@@ -1010,7 +1010,7 @@
               395.6
             ],
             "focus": "Settings",
-            "label": "Setting row 13",
+            "label": "Font:",
             "role": "ListItem",
             "state": ""
           },
@@ -1022,7 +1022,7 @@
               413.6
             ],
             "focus": "Settings",
-            "label": "Setting row 14",
+            "label": "Size:",
             "role": "ListItem",
             "state": ""
           },
@@ -1034,7 +1034,7 @@
               431.6
             ],
             "focus": "Settings",
-            "label": "Setting row 15",
+            "label": "Line:",
             "role": "ListItem",
             "state": ""
           },
@@ -1046,7 +1046,7 @@
               449.6
             ],
             "focus": "Settings",
-            "label": "Setting row 16",
+            "label": "Opacity:",
             "role": "ListItem",
             "state": ""
           },
@@ -1058,7 +1058,7 @@
               467.6
             ],
             "focus": "Settings",
-            "label": "Setting row 17",
+            "label": "Semantic:",
             "role": "ListItem",
             "state": ""
           },
@@ -2029,7 +2029,7 @@
               381.6
             ],
             "focus": "Settings",
-            "label": "Setting row 12",
+            "label": "Variant:",
             "role": "ListItem",
             "state": ""
           },
@@ -2041,7 +2041,7 @@
               399.6
             ],
             "focus": "Settings",
-            "label": "Setting row 13",
+            "label": "Font:",
             "role": "ListItem",
             "state": ""
           },
@@ -2053,7 +2053,7 @@
               417.6
             ],
             "focus": "Settings",
-            "label": "Setting row 14",
+            "label": "Size:",
             "role": "ListItem",
             "state": ""
           },
@@ -2065,7 +2065,7 @@
               435.6
             ],
             "focus": "Settings",
-            "label": "Setting row 15",
+            "label": "Line:",
             "role": "ListItem",
             "state": ""
           },
@@ -2077,7 +2077,7 @@
               453.6
             ],
             "focus": "Settings",
-            "label": "Setting row 16",
+            "label": "Opacity:",
             "role": "ListItem",
             "state": ""
           },
@@ -2089,7 +2089,7 @@
               471.6
             ],
             "focus": "Settings",
-            "label": "Setting row 17",
+            "label": "Semantic:",
             "role": "ListItem",
             "state": ""
           },

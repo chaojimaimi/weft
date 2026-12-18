@@ -99,9 +99,10 @@ pub struct Tab {
     /// Stable tab-level identifier. Stays constant for the tab's lifetime
     /// regardless of how many panes are open or which is active.
     pub session_id: u64,
-    /// v1.15.0 (T3, PLAN_v1150): one-shot footer feedback for the「加载更早」
-    /// button — `Some((message, raised_at))` after a load-older action
-    /// ("已加载 N 条" / "没有更早的历史" / "读取历史失败"); the paint shows it
+    /// v1.15.0 (T3, PLAN_v1150): one-shot footer feedback for the
+    /// load-older button — `Some((message, raised_at))` after a load-older
+    /// action ("Loaded N more" / "No older history" / "Failed to load
+    /// history"; v1.20.22 P1-8 English sweep); the paint shows it
     /// in place of the static label for 3s (expiry rides the 1 Hz tick,
     /// `expire_paste_toast_tick`). Per-tab by construction; transient UI
     /// state — deliberately NOT in the snapshot/restore path.

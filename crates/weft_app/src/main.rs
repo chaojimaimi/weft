@@ -43,6 +43,11 @@ mod event_replay;
 mod find_component;
 mod find_controller;
 mod find_worker;
+// v1.20.22 (PLAN_v12022 §5): VoiceOver/AX audit probe — debug builds only,
+// WEFT_AX_PROBE_STATE gated (release builds never carry the code; see the
+// module doc for the full gating contract + why it ships).
+#[cfg(debug_assertions)]
+mod ax_audit_probe;
 // v1.20.17: window focus-state / DECSET 1004 focus-notification funnel
 // (on_focus_changed verbatim move out of window_event_controller.rs).
 mod focus_controller;
@@ -108,6 +113,10 @@ mod scrollbar_component;
 mod selection;
 mod settings_component;
 mod settings_controller;
+// v1.20.22 (P1-3, PLAN_v12022 §3.1): the shared settings row definition
+// table (label + value format) — paint and AX snapshot double-consume it;
+// the "Setting row N" AX placeholder is gone.
+mod settings_labels;
 mod settings_validation;
 mod single_instance;
 mod smart_select_controller;

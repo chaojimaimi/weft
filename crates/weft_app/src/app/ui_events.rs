@@ -250,6 +250,9 @@ impl App {
         // below.
         if mode == weft_core::config::Osc52Mode::Default && !truncated {
             let message = format!("OSC 52：程序写入了系统剪贴板（{} 字节）", clean.len());
+            // v1.20.22 (P1-7): every toast sender announces — VO cannot
+            // poll a 3s toast.
+            self.announce("Clipboard", &message);
             if let Some(renderer) = self.renderer.as_mut() {
                 renderer.set_paste_toast(Some((message, std::time::Instant::now())));
                 self.request_redraw();
@@ -260,6 +263,7 @@ impl App {
                 "OSC 52 内容超大：已截断为前 {} 字节写入剪贴板",
                 weft_core::vt::OSC52_MAX_BYTES
             );
+            self.announce("Clipboard", &message);
             if let Some(renderer) = self.renderer.as_mut() {
                 renderer.set_paste_toast(Some((message, std::time::Instant::now())));
                 self.request_redraw();
@@ -447,6 +451,29 @@ impl App {
             let Some(finished_at) = block.finished_at else {
                 continue;
             };
+            let elapsed = finished_at
+                .duration_since(block.started_at)
+                .unwrap_or_default();
+            let failed =
+                // v1.13.16: Ctrl-C(130)/SIGPIPE(141) 是常规中止,不再走
+                // failed 措辞;仅 ExitClass::Failed 才算失败。
+                classify_exit(block.exit_code) == ExitClass::Failed;
+            // v1.20.22 (P1-7): the AX-announcement twin — the FOCUSED
+            // complement of the native notification (whose gate excludes
+            // focused windows). Both share the 1s limiter; exactly one of
+            // the two paths can acquire it per block.
+            if crate::notify_policy::block_complete_should_announce(
+                block.started_at,
+                finished_at,
+                std::time::SystemTime::now(),
+                self.window_focused,
+                &policy,
+                &mut self.notify_limiter,
+            ) {
+                let (title, body) =
+                    crate::notify_policy::notification_text(&block.command, elapsed, failed);
+                self.announce(&title, &body);
+            }
             let ok = crate::notify_policy::block_complete_should_notify(
                 block.started_at,
                 finished_at,
@@ -458,16 +485,8 @@ impl App {
             if !ok {
                 continue;
             }
-            let elapsed = finished_at
-                .duration_since(block.started_at)
-                .unwrap_or_default();
-            let (title, body) = crate::notify_policy::notification_text(
-                &block.command,
-                elapsed,
-                // v1.13.16: Ctrl-C(130)/SIGPIPE(141) 是常规中止,不再走
-                // failed 措辞;仅 ExitClass::Failed 才算失败。
-                classify_exit(block.exit_code) == ExitClass::Failed,
-            );
+            let (title, body) =
+                crate::notify_policy::notification_text(&block.command, elapsed, failed);
             tracing::debug!(
                 block_id = block.id.0,
                 elapsed_ms = elapsed.as_millis(),

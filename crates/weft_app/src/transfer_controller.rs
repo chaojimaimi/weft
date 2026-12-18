@@ -118,6 +118,9 @@ impl App {
     /// Made `pub(super)` in v1.5.3 so `reload_config` (in config_controller)
     /// can call it alongside the import/export callers (in this module).
     pub(super) fn surface_config_error(&mut self, message: &str) {
+        // v1.20.22 (P1-7): the config hint badge announces (the badge can
+        // be transient and sits outside the AX tree's modal branches).
+        self.announce("Config", message);
         if self.settings.open {
             self.settings.error = Some(message.to_string());
         }

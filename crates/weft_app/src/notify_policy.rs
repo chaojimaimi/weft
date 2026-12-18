@@ -124,6 +124,36 @@ pub fn block_complete_should_notify(
     limiter.try_acquire(Instant::now())
 }
 
+/// v1.20.22 (P1-7, PLAN_v12022 §3.5): the AX-announcement complement of
+/// [`block_complete_should_notify`]. The native notification covers the
+/// window-UNFOCUSED case (its `window_focused` gate returns early BEFORE
+/// the limiter touches anything); this covers the FOCUSED case — when a
+/// VoiceOver user is actually listening. Same enabled/threshold gates and
+/// the SAME 1s anti-flood limiter (the two paths are mutually exclusive,
+/// so neither steals the other's budget).
+pub fn block_complete_should_announce(
+    started_at: SystemTime,
+    finished_at: SystemTime,
+    now_sys: SystemTime,
+    window_focused: bool,
+    policy: &NotifyPolicy,
+    limiter: &mut RateLimiter,
+) -> bool {
+    if !policy.enabled {
+        return false;
+    }
+    if !window_focused {
+        return false;
+    }
+    let elapsed = finished_at
+        .duration_since(started_at)
+        .unwrap_or_else(|_| now_sys.duration_since(started_at).unwrap_or_default());
+    if elapsed < policy.threshold {
+        return false;
+    }
+    limiter.try_acquire(Instant::now())
+}
+
 /// Shape the notification payload for a finished command block.
 ///
 /// Title: the command, truncated at the share NOTIFY_TITLE_MAX char cap.
@@ -304,6 +334,64 @@ mod tests {
             &mut limiter,
         );
         assert!(ok, "fallback elapsed (45s) ≥ threshold → notify");
+    }
+
+    // ── v1.20.22 (P1-7): block_complete_should_announce ────────────────
+
+    /// 真值表：the FOCUSED complement of block_complete_should_notify —
+    /// enabled + focused + elapsed ≥ threshold gates; unfocused never
+    /// announces (the native notification owns that half).
+    #[test]
+    fn block_complete_should_announce_truth_table() {
+        let mut limiter = RateLimiter::new(NOTIFY_MIN_GAP);
+        let start = sys(1000);
+        // Disabled → never.
+        assert!(!block_complete_should_announce(
+            start,
+            start + Duration::from_secs(60),
+            sys(1000),
+            true,
+            &policy(false, 30),
+            &mut limiter,
+        ));
+        // Unfocused → never (the complement gate).
+        assert!(!block_complete_should_announce(
+            start,
+            start + Duration::from_secs(60),
+            sys(1000),
+            false,
+            &policy(true, 30),
+            &mut limiter,
+        ));
+        // Below threshold → never.
+        assert!(!block_complete_should_announce(
+            start,
+            start + Duration::from_secs(5),
+            sys(1000),
+            true,
+            &policy(true, 30),
+            &mut limiter,
+        ));
+        // Focused + enabled + 60s ≥ 30s → announce.
+        assert!(block_complete_should_announce(
+            start,
+            start + Duration::from_secs(60),
+            sys(1000),
+            true,
+            &policy(true, 30),
+            &mut limiter,
+        ));
+        // The shared 1s limiter: a second block immediately after is dropped
+        // (anti-flood contract shared with the notify path).
+        let second_start = sys(1000) + Duration::from_millis(200);
+        assert!(!block_complete_should_announce(
+            second_start,
+            second_start + Duration::from_secs(60),
+            sys(1200),
+            true,
+            &policy(true, 30),
+            &mut limiter,
+        ));
     }
 
     // ── notification_text ─────────────────────────────────────────────

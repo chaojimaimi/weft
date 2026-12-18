@@ -31,19 +31,10 @@ impl MetalRenderer {
         // line's vertical clamp.
         footer_y: f32,
     ) {
-        // Row 1 status: framework in place (spike R1 degrade face). Read
-        // from the process-global bridge state — no App borrow needed.
-        let status = if crate::updater::framework_available() {
-            "Sparkle framework: available"
-        } else {
-            "Sparkle framework: unavailable"
-        };
-        let row_specs: [(&str, &str); 3] = [
-            ("Check:", s.update_tier.label()),
-            ("Status:", status),
-            ("Check Now:", "\u{25b6} Check"),
-        ];
-        for (i, (label, value)) in row_specs.iter().enumerate() {
+        // v1.20.22 (P1-3): rows from the shared settings_labels table.
+        let row_specs = crate::settings_labels::update_rows(s.update_tier.label());
+        for (i, (label, value, _)) in row_specs.iter().enumerate() {
+            let value = value.as_str();
             let row_y = content_top + i as f32 * ch;
             let is_sel = i == s.selection;
             self.push_settings_row(

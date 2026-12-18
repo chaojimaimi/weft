@@ -31,30 +31,15 @@ impl MetalRenderer {
     ) {
         // v1.12.19 (PLAN_v11217 §3.8 T13a): row 4 is the Session
         // recovery three-state cycle (ask/auto/never).
-        let recovery_label = crate::settings_validation::recovery_mode_label(s.recovery_mode);
-        let rows: [(&str, String, &str); 5] = [
-            (
-                "Scrollback:",
-                format!("{} lines", s.scrollback_lines),
-                "Scrollback",
-            ),
-            (
-                "Padding X:",
-                format!("{} cells", s.window_padding_x),
-                "Padding X",
-            ),
-            (
-                "Padding Y:",
-                format!("{} cells", s.window_padding_y),
-                "Padding Y",
-            ),
-            (
-                "Contrast:",
-                format!("{:.1}:1", s.minimum_contrast),
-                "Minimum Contrast",
-            ),
-            ("Session recovery:", recovery_label.to_string(), ""),
-        ];
+        // v1.20.22 (P1-3): rows come from the SHARED settings_labels table
+        // (paint/AX double consumption — no inline literal set anymore).
+        let rows = crate::settings_labels::terminal_rows(
+            s.scrollback_lines,
+            s.window_padding_x,
+            s.window_padding_y,
+            s.minimum_contrast,
+            s.recovery_mode,
+        );
         for (i, (label, value, err_label)) in rows.iter().enumerate() {
             let row_y = content_top + i as f32 * ch;
             let is_sel = i == s.selection;
@@ -129,30 +114,16 @@ impl MetalRenderer {
         accent: [f32; 4],
         warning_c: [f32; 4],
     ) {
-        let retained_label = if s.blocks_retained_limit == 0 {
-            "Unlimited".to_string()
-        } else {
-            format!("{} blocks", s.blocks_retained_limit)
-        };
         // T14 (PLAN_v11217 §3.9): 0 = Off on both history-prune gates
         // (both Off → the prune never runs, behavior identical to pre-T14).
-        let age_label = if s.blocks_history_max_age_days == 0 {
-            "Off".to_string()
-        } else {
-            format!("{} days", s.blocks_history_max_age_days)
-        };
-        let size_label = if s.blocks_history_max_db_mb == 0 {
-            "Off".to_string()
-        } else {
-            format!("{} MiB", s.blocks_history_max_db_mb)
-        };
-        let rows: [(&str, String); 4] = [
-            ("Retained limit:", retained_label),
-            ("Output cap:", format!("{} MiB", s.blocks_output_cap_mib)),
-            ("History max age:", age_label),
-            ("History max size:", size_label),
-        ];
-        for (i, (label, value)) in rows.iter().enumerate() {
+        // v1.20.22 (P1-3): rows from the shared settings_labels table.
+        let rows = crate::settings_labels::blocks_rows(
+            s.blocks_retained_limit,
+            s.blocks_output_cap_mib,
+            s.blocks_history_max_age_days,
+            s.blocks_history_max_db_mb,
+        );
+        for (i, (label, value, _)) in rows.iter().enumerate() {
             let value = value.as_str();
             let row_y = content_top + i as f32 * ch;
             let is_sel = i == s.selection;
