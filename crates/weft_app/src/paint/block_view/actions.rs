@@ -474,4 +474,85 @@ mod tests {
         let cols_off = block_header_text_cols(40.0, 1000.0, 20.0, 2.0, false);
         assert!(cols_on < cols_off);
     }
+
+    /// PLAN_v1.13.16 评审补测(消费方判别 a):诊断按钮的两处判定
+    /// (hover surface 收录 :191-196 与 hit-region/icon 发射 :393-398)
+    /// 都必须走 `classify_exit == ExitClass::Failed` —— exit 130(Ctrl-C)
+    /// /141(SIGPIPE)/孤儿(None)在 ai_configured=true 时不得出现
+    /// BlockActionDiagnose 命中区与按钮;真失败(exit 1)必须出现(对照,
+    /// 证明检测本身有效)。
+    #[test]
+    fn diagnose_button_absent_for_cancelled_exit_present_for_failed() {
+        let Some(_device) = metal::Device::system_default() else {
+            eprintln!("skipping diagnose-button consumer test: no Metal device");
+            return;
+        };
+        let renderer = MetalRenderer::new_headless_paint(weft_core::config::Theme::weft_dark());
+        let blocks_for = |exit_code: Option<i32>| {
+            vec![Block {
+                id: BlockId(1),
+                command: "make".to_string(),
+                cwd: None,
+                output: std::sync::Arc::from("error: oops\n"),
+                styled_output: None,
+                exit_code,
+                started_at: std::time::SystemTime::UNIX_EPOCH,
+                finished_at: Some(std::time::SystemTime::UNIX_EPOCH),
+                collapsed: false,
+                screen_origin: false,
+            }]
+        };
+        for (exit_code, expect_button) in [
+            (Some(130), false),
+            (Some(141), false),
+            (None, false),
+            (Some(1), true),
+        ] {
+            let blocks = blocks_for(exit_code);
+            let mut verts = Vec::new();
+            let mut hits = Vec::new();
+            push_block_header_actions(
+                &renderer,
+                &mut verts,
+                &mut hits,
+                &blocks,
+                BlockHeaderActionPaint {
+                    block_id: BlockId(1),
+                    // Hovered block: exercises the hover-surface decision arm too.
+                    block_hovered: Some(BlockId(1)),
+                    action_hovered: None,
+                    y: 100.0,
+                    pitch: 20.0,
+                    right: 600.0,
+                    cell_width: 10.0,
+                    cell_height: 20.0,
+                    foreground: [1.0, 1.0, 1.0, 1.0],
+                    ai_configured: true,
+                },
+            );
+            let diagnose_hit = hits.iter().any(|hit| {
+                matches!(
+                    hit.target,
+                    crate::overlay::HitTarget::BlockActionDiagnose(_)
+                )
+            });
+            assert_eq!(diagnose_hit, expect_button, "exit {exit_code:?}");
+            // Hover surface quads: copy + fold (+ diagnose only when the
+            // block is Failed). Idle fade 0 → exact surface alpha 0.055;
+            // the vector icons ride 0.38 and never collide with the filter.
+            let surfaces = verts
+                .as_chunks::<72>()
+                .0
+                .iter()
+                .filter(|quad| {
+                    quad[8] == 1.0 && quad[9] == 1.0 && quad[10] == 1.0 && quad[11] == 0.055
+                })
+                .count();
+            let expect_surfaces = if expect_button { 3 } else { 2 };
+            assert_eq!(
+                surfaces, expect_surfaces,
+                "hover surfaces for exit {exit_code:?}"
+            );
+        }
+    }
 }

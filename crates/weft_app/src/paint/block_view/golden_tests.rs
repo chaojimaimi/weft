@@ -768,3 +768,8 @@ mod underlines;
 // precedent; golden_tests.rs is close to the module-size gate.
 #[path = "golden_clip.rs"]
 mod clip_golden;
+
+// v1.13.16 评审补测:exit 130 (Ctrl-C) Cancelled golden 场景(无 rail /
+// 无 12% 混底 / 头部中性淡化色,附 Failed 对照扫描)—— 同 #[path] 先例。
+#[path = "golden_cancelled.rs"]
+mod cancelled_golden;

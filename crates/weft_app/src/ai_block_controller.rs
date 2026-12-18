@@ -131,3 +131,54 @@ impl crate::App {
         self.block_diagnose_state.clear();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use weft_core::config::AiConfig;
+
+    /// PLAN_v1.13.16 评审补测(消费方判别 b):AI 诊断的触发门
+    /// (`spawn_block_diagnose` :72-79)只认 `ExitClass::Failed` ——
+    /// Ctrl-C(130)/SIGPIPE(141)与孤儿(None)块绝不能把命令/输出送进
+    /// AI 请求,即便用户显式开启了 AI(provider 配置好)并打开了自动诊断
+    /// 开关(`AiConfig::enable_error_diagnosis`,默认关)。
+    ///
+    /// 单测只能钉到门谓词 + 其运行前置(显式开启后的已配置 AiState):
+    /// `App` 持有 `EventLoopProxy`(无法在测试中构造 —— 见
+    /// close_confirmation.rs / app_state/tests.rs 的同类说明),端到端断言
+    /// 需要 App 级测试基建;谓词漂移由真值表
+    /// (`classify_exit_truth_table*`)与本测试共同钉死。
+    #[test]
+    fn cancelled_exits_cannot_pass_the_diagnose_spawn_gate() {
+        for cancelled in [130, 141] {
+            assert_ne!(
+                classify_exit(Some(cancelled)),
+                ExitClass::Failed,
+                "exit {cancelled} is user/pipeline cancel — must never reach the AI"
+            );
+        }
+        assert_ne!(
+            classify_exit(None),
+            ExitClass::Failed,
+            "orphan blocks never diagnose"
+        );
+        // 对照:真失败仍通过同一道门。
+        assert_eq!(classify_exit(Some(1)), ExitClass::Failed);
+
+        // 门的前置:显式开启 provider + 自动诊断开关(默认关 → 测试显式开)
+        // 后 AiState 可离线构建(spawn 本身需要 tokio runtime,不在此触达;
+        // 分类门在 spawn 之前,谓词即上面的断言)。
+        let enabled = AiConfig {
+            provider: Some("ollama".to_string()),
+            model: Some("test-model".to_string()),
+            enable_error_diagnosis: true,
+            ..AiConfig::default()
+        };
+        assert!(enabled.is_configured());
+        let state = crate::ai::AiState::new_with_waker(enabled, None);
+        assert!(
+            state.is_configured(),
+            "explicitly-enabled AI must build offline"
+        );
+    }
+}

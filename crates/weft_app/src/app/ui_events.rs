@@ -679,4 +679,54 @@ mod tests {
         let over = vec![b'x'; weft_core::vt::OSC52_READ_REPLY_MAX + 1];
         assert!(weft_core::vt::osc52_read_reply(&over).is_none());
     }
+
+    /// PLAN_v1.13.16 评审补测(消费方判别 c):完成通知的 `failed` 措辞
+    /// 旗标(dispatch_block_completion_notifications :467-469)就是
+    /// `classify_exit` 的裁决 —— Ctrl-C(130)/SIGPIPE(141)的长命令照发
+    /// 通知,但必须落中性 "Finished in …" 措辞,绝不走 "Failed after …"
+    /// (PLAN_v1.13.16 §二 已拍板的简化);真失败(exit 1)保留 Failed
+    /// 措辞(对照,证明检测有效)。
+    #[test]
+    fn cancelled_exit_completion_notification_keeps_neutral_wording() {
+        let block_for = |exit_code: Option<i32>| weft_core::blocks::Block {
+            id: weft_core::blocks::BlockId(1),
+            command: "cargo build".to_string(),
+            cwd: None,
+            output: std::sync::Arc::from("out\n"),
+            styled_output: None,
+            exit_code,
+            started_at: std::time::SystemTime::UNIX_EPOCH,
+            finished_at: Some(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(30)),
+            collapsed: false,
+            screen_origin: false,
+        };
+        for code in [130, 141] {
+            let block = block_for(Some(code));
+            // The exact expression the dispatch site feeds notification_text.
+            let failed = classify_exit(block.exit_code) == ExitClass::Failed;
+            let (_, body) = crate::notify_policy::notification_text(
+                &block.command,
+                block
+                    .finished_at
+                    .and_then(|at| at.duration_since(block.started_at).ok())
+                    .unwrap_or_default(),
+                failed,
+            );
+            assert_eq!(
+                body, "Finished in 30.0s",
+                "exit {code} must notify with the neutral wording, never the failed one"
+            );
+        }
+        let failed_block = block_for(Some(1));
+        let failed = classify_exit(failed_block.exit_code) == ExitClass::Failed;
+        let (_, body) = crate::notify_policy::notification_text(
+            &failed_block.command,
+            Duration::from_secs(30),
+            failed,
+        );
+        assert_eq!(
+            body, "Failed after 30.0s",
+            "control: a real failure keeps the failed wording"
+        );
+    }
 }

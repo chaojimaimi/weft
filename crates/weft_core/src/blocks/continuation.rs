@@ -372,6 +372,22 @@ mod tests {
         assert_eq!(classify_exit(None), ExitClass::Orphan);
     }
 
+    /// 真值表 i32 边界:i32::MIN / i32::MAX 一律 Failed —— 白名单是
+    /// 等值比较(130/141),极端值既不 panic 也不误入 Cancelled/Success。
+    #[test]
+    fn classify_exit_truth_table_i32_boundaries() {
+        assert_eq!(
+            classify_exit(Some(i32::MIN)),
+            ExitClass::Failed,
+            "i32::MIN is not a whitelisted cancel code"
+        );
+        assert_eq!(
+            classify_exit(Some(i32::MAX)),
+            ExitClass::Failed,
+            "i32::MAX is not a whitelisted cancel code"
+        );
+    }
+
     fn finish_screen(tracker: &mut BlockTracker, command: &str, output: &str) {
         tracker.on_prompt_start();
         tracker.on_command_start(command.to_string());
