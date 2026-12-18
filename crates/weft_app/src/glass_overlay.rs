@@ -409,13 +409,33 @@ pub(crate) fn install_glass(
     // precedent），null → `?` → install 降级 None（Metal 回退）。
     let ns_view = unsafe { Retained::retain(appkit.ns_view.as_ptr().cast::<NSView>()) }?;
     let mtm = MainThreadMarker::new()?;
-    // 闭包内只触碰本作用域建立/retain 的对象——retain 的 winit NSView、其
-    // window/contentView/theme_frame（活主线程 AppKit 状态）、两个新建 view
-    // 与 MetalLayer；裸消息是 alloc/initWithFrame 与属性 setter。
-    // SAFETY: 上述对象全部在主线程（上方 MainThreadMarker）建立或 retain，
-    // 生命期覆盖闭包体；外层 catch_unwind 兜 ObjC 异常 → None → 回退
-    // Metal 绘制（回退开关）。
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+    // v1.20.23 governance batch 5 (C-class <90-line fn budget): the builder
+    // body moved verbatim to `build_glass_handles` (body and comments
+    // unchanged — only the location); this call site keeps the window-handle
+    // plumbing and the catch_unwind fallback (`None` → Metal drawing).
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        build_glass_handles(mtm, &ns_view, device)
+    }))
+    .unwrap_or_else(|err| {
+        tracing::warn!("glass overlay install panicked: {err:?}");
+        None
+    })
+}
+
+/// Build the glass backdrop + overlay view pair (v1.20.23 batch 5: moved
+/// verbatim out of `install_glass`).
+/// 闭包内只触碰本作用域建立/retain 的对象——retain 的 winit NSView、其
+/// window/contentView/theme_frame（活主线程 AppKit 状态）、两个新建 view
+/// 与 MetalLayer；裸消息是 alloc/initWithFrame 与属性 setter。
+/// SAFETY: 上述对象全部在主线程（调用方 MainThreadMarker）建立或 retain，
+/// 生命期覆盖函数体；调用方 catch_unwind 兜 ObjC 异常 → None → 回退
+/// Metal 绘制（回退开关）。
+fn build_glass_handles(
+    mtm: MainThreadMarker,
+    ns_view: &NSView,
+    device: &metal::Device,
+) -> Option<GlassHandles> {
+    unsafe {
         let ns_window = ns_view.window()?;
         let content = ns_window.contentView()?;
         let theme_frame = content.superview()?;
@@ -491,11 +511,7 @@ pub(crate) fn install_glass(
             last_tier: None,
             last_appearance: None,
         })
-    }))
-    .unwrap_or_else(|err| {
-        tracing::warn!("glass overlay install panicked: {err:?}");
-        None
-    })
+    }
 }
 
 /// 每帧同步（方案 §5.1）：物理顶左 rect → 玻璃域（分档外扩 + 修②内容区

@@ -28,6 +28,7 @@ mod view_params;
 pub use stack_builder::build_overlay_stack;
 pub use view_params::{
     ImeViewParams, PaletteViewParams, PanelViewParams, PromptViewParams, SettingsOwnedSnapshot,
+    SettingsViewParams,
 };
 // overlay/tests.rs reaches the preedit gate through this module's glob.
 #[cfg(test)]

@@ -6,10 +6,10 @@
 
 use super::*;
 
+use crate::settings_component::SettingsTarget;
+
 impl App {
     pub(crate) fn handle_settings_mouse_press(&mut self, x: f32, y: f32) {
-        use crate::settings_component::SettingsTarget;
-
         match self.settings_target_at(x, y) {
             Some(SettingsTarget::SidebarCategory(tab)) => {
                 if self.settings.tab != tab {
@@ -72,19 +72,49 @@ impl App {
                 self.save_settings_draft(false);
                 self.request_redraw();
             }
+            // v1.5.1 / v1.5.2 / v1.8.3 / v1.13.0: the profile toolbar and
+            // the Advanced/LocalAi/Update action rows — the arm bodies moved
+            // verbatim to `handle_settings_action_row` (v1.20.23 governance
+            // batch 5 C-class <90-line fn budget); this grouped dispatch arm
+            // is the only new wiring.
+            Some(
+                target @ (SettingsTarget::ProfileEntry(_)
+                | SettingsTarget::ProfileCreate
+                | SettingsTarget::ProfileDelete
+                | SettingsTarget::AdvancedImport
+                | SettingsTarget::AdvancedExport
+                | SettingsTarget::LocalAiTestConnection
+                | SettingsTarget::UpdateCheckNow),
+            ) => self.handle_settings_action_row(target),
+            None if !self.point_inside_settings_box(x, y) => {
+                self.close_settings();
+                self.request_redraw();
+            }
+            None => {}
+        }
+    }
+}
+
+impl App {
+    /// The profile toolbar + Advanced/LocalAi/Update action-row arms,
+    /// moved verbatim out of `handle_settings_mouse_press` (v1.20.23
+    /// governance batch 5 C-class <90-line fn budget; body unchanged).
+    /// Dispatched via the grouped arm above.
+    pub(crate) fn handle_settings_action_row(&mut self, target: SettingsTarget) {
+        match target {
             // v1.5.1: Profile toolbar clicks. The index is into the
             // per-frame sorted profile view (Base at 0, profiles at 1..).
             // Out-of-bounds is a no-op (the view may have shrunk between
             // the hit test and this dispatch).
-            Some(SettingsTarget::ProfileEntry(i)) => {
+            SettingsTarget::ProfileEntry(i) => {
                 self.handle_profile_entry_click(i);
                 self.request_redraw();
             }
-            Some(SettingsTarget::ProfileCreate) => {
+            SettingsTarget::ProfileCreate => {
                 self.handle_profile_create_click();
                 self.request_redraw();
             }
-            Some(SettingsTarget::ProfileDelete) => {
+            SettingsTarget::ProfileDelete => {
                 self.handle_profile_delete_click();
                 self.request_redraw();
             }
@@ -92,14 +122,14 @@ impl App {
             // the same flow as Enter (see `handle_settings_key`). The draft
             // is NOT saved first — Import replaces the config atomically,
             // and Export reads from the on-disk source file, not the draft.
-            Some(SettingsTarget::AdvancedImport) => {
+            SettingsTarget::AdvancedImport => {
                 self.settings.selection = 2;
                 if let Err(e) = self.import_config_interactive() {
                     warn!(error = %e, "Settings: import panel failed");
                 }
                 self.request_redraw();
             }
-            Some(SettingsTarget::AdvancedExport) => {
+            SettingsTarget::AdvancedExport => {
                 self.settings.selection = 3;
                 if let Err(e) = self.export_config_interactive() {
                     warn!(error = %e, "Settings: export panel failed");
@@ -109,7 +139,7 @@ impl App {
             // v1.8.3: LocalAi → "Test Connection" action row. Click selects
             // row 7 and spawns a `/api/tags` refresh against the draft
             // config (without saving first). Same flow as Enter on row 7.
-            Some(SettingsTarget::LocalAiTestConnection) => {
+            SettingsTarget::LocalAiTestConnection => {
                 self.settings.selection = 7;
                 self.test_ai_connection_from_draft();
                 self.request_redraw();
@@ -117,16 +147,14 @@ impl App {
             // v1.13.0: Update → "Check Now" action row. Click selects row 2
             // and runs a one-shot Sparkle check (no draft save — LocalAi
             // row-7 flow).
-            Some(SettingsTarget::UpdateCheckNow) => {
+            SettingsTarget::UpdateCheckNow => {
                 self.settings.selection = 2;
                 crate::updater::check_for_updates();
                 self.request_redraw();
             }
-            None if !self.point_inside_settings_box(x, y) => {
-                self.close_settings();
-                self.request_redraw();
-            }
-            None => {}
+            // Unreachable by construction: the caller's grouped dispatch arm
+            // routes exactly the seven action variants above.
+            _ => {}
         }
     }
 }

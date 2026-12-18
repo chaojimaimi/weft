@@ -322,6 +322,94 @@ fn ax_node(element: CFRef, depth: usize, budget: &mut WalkBudget) -> Value {
 const DEPTH_LIMIT: &str = "depth limit";
 
 #[cfg(debug_assertions)]
+/// The plain NSAccessibility getter sweep for one walk node (v1.20.23 batch
+/// 5: moved verbatim out of `direct_node`).
+///
+/// M-3 (rust-reviewer): every msg_send executed during the walk is
+/// wrapped in catch_unwind per the project's ObjC discipline
+/// (macos_window.rs precedent — a nounwind-abort ObjC exception must not
+/// kill the process mid-dump): the attribute block below, the
+/// is_kind/ns_string_value helpers (each guards its own sends), and the
+/// accessibilityChildren fetch further down. Probe-quality containment:
+/// on a trapped exception the node keeps whatever attributes were
+/// collected and its children walk stops.
+/// SAFETY: `obj` 是 walk 传入的活节点；下方均为 plain NSAccessibility
+/// getter（裸返回指针经 ns_string_value 的 kind-check 消费）。
+#[cfg(debug_assertions)]
+fn fill_ax_attributes(obj: &AnyObject, obj_out: &mut Map<String, Value>) {
+    let fill = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        // Raw-pointer returns: our probe objects always answer these with
+        // NSString/NSArray; kind-check before touching the payload.
+        let role: *mut AnyObject = msg_send![obj, accessibilityRole];
+        obj_out.insert(
+            "role".into(),
+            if !role.is_null() {
+                ns_string_value(&*role)
+            } else {
+                Value::Null
+            },
+        );
+        let subrole: *mut AnyObject = msg_send![obj, accessibilitySubrole];
+        obj_out.insert(
+            "subrole".into(),
+            if !subrole.is_null() {
+                ns_string_value(&*subrole)
+            } else {
+                Value::Null
+            },
+        );
+        let label: *mut AnyObject = msg_send![obj, accessibilityLabel];
+        obj_out.insert(
+            "label".into(),
+            if !label.is_null() {
+                ns_string_value(&*label)
+            } else {
+                Value::Null
+            },
+        );
+        let value: *mut AnyObject = msg_send![obj, accessibilityValue];
+        obj_out.insert(
+            "value".into(),
+            if !value.is_null() {
+                ns_string_value(&*value)
+            } else {
+                Value::Null
+            },
+        );
+        let identifier: *mut AnyObject = msg_send![obj, accessibilityIdentifier];
+        obj_out.insert(
+            "identifier".into(),
+            if !identifier.is_null() {
+                ns_string_value(&*identifier)
+            } else {
+                Value::Null
+            },
+        );
+        let focused: bool = msg_send![obj, isAccessibilityFocused];
+        obj_out.insert("focused".into(), json!(focused));
+        let selected: bool = msg_send![obj, isAccessibilitySelected];
+        obj_out.insert("selected".into(), json!(selected));
+        let element: bool = msg_send![obj, isAccessibilityElement];
+        obj_out.insert("isElement".into(), json!(element));
+        let frame: NSRect = msg_send![obj, accessibilityFrame];
+        obj_out.insert(
+            "screenFrame".into(),
+            json!([
+                frame.origin.x.round(),
+                frame.origin.y.round(),
+                frame.size.width.round(),
+                frame.size.height.round()
+            ]),
+        );
+    }));
+    if fill.is_err() {
+        obj_out.insert(
+            "childWalkError".into(),
+            json!("objc exception contained by catch_unwind"),
+        );
+    }
+}
+
 fn dump_ax_tree(errors: &mut Vec<String>) -> Value {
     // SAFETY: plain constructor — allocates a new AXUIElement for our own
     // pid (self-inspection is TCC-exempt, module header §1); the u32→i32
@@ -406,87 +494,12 @@ fn ns_string_value(obj: &AnyObject) -> Value {
 fn direct_node(obj: &AnyObject, depth: usize, budget: &mut WalkBudget) -> Value {
     budget.0 += 1;
     let mut obj_out = Map::new();
-    // M-3 (rust-reviewer): every msg_send executed during the walk is
-    // wrapped in catch_unwind per the project's ObjC discipline
-    // (macos_window.rs precedent — a nounwind-abort ObjC exception must not
-    // kill the process mid-dump): the attribute block below, the
-    // is_kind/ns_string_value helpers (each guards its own sends), and the
-    // accessibilityChildren fetch further down. Probe-quality containment:
-    // on a trapped exception the node keeps whatever attributes were
-    // collected and its children walk stops.
-    // SAFETY: `obj` 是 walk 传入的活节点；下方均为 plain NSAccessibility
-    // getter（裸返回指针经 ns_string_value 的 kind-check 消费）。
-    let fill = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-        // Raw-pointer returns: our probe objects always answer these with
-        // NSString/NSArray; kind-check before touching the payload.
-        let role: *mut AnyObject = msg_send![obj, accessibilityRole];
-        obj_out.insert(
-            "role".into(),
-            if !role.is_null() {
-                ns_string_value(&*role)
-            } else {
-                Value::Null
-            },
-        );
-        let subrole: *mut AnyObject = msg_send![obj, accessibilitySubrole];
-        obj_out.insert(
-            "subrole".into(),
-            if !subrole.is_null() {
-                ns_string_value(&*subrole)
-            } else {
-                Value::Null
-            },
-        );
-        let label: *mut AnyObject = msg_send![obj, accessibilityLabel];
-        obj_out.insert(
-            "label".into(),
-            if !label.is_null() {
-                ns_string_value(&*label)
-            } else {
-                Value::Null
-            },
-        );
-        let value: *mut AnyObject = msg_send![obj, accessibilityValue];
-        obj_out.insert(
-            "value".into(),
-            if !value.is_null() {
-                ns_string_value(&*value)
-            } else {
-                Value::Null
-            },
-        );
-        let identifier: *mut AnyObject = msg_send![obj, accessibilityIdentifier];
-        obj_out.insert(
-            "identifier".into(),
-            if !identifier.is_null() {
-                ns_string_value(&*identifier)
-            } else {
-                Value::Null
-            },
-        );
-        let focused: bool = msg_send![obj, isAccessibilityFocused];
-        obj_out.insert("focused".into(), json!(focused));
-        let selected: bool = msg_send![obj, isAccessibilitySelected];
-        obj_out.insert("selected".into(), json!(selected));
-        let element: bool = msg_send![obj, isAccessibilityElement];
-        obj_out.insert("isElement".into(), json!(element));
-        let frame: NSRect = msg_send![obj, accessibilityFrame];
-        obj_out.insert(
-            "screenFrame".into(),
-            json!([
-                frame.origin.x.round(),
-                frame.origin.y.round(),
-                frame.size.width.round(),
-                frame.size.height.round()
-            ]),
-        );
-    }));
-    if fill.is_err() {
-        obj_out.insert(
-            "childWalkError".into(),
-            json!("objc exception contained by catch_unwind"),
-        );
-    }
+    // v1.20.23 governance batch 5 (C-class <90 fn budget): the plain-getter
+    // attribute sweep moved verbatim to `fill_ax_attributes` (body and
+    // comments unchanged — only the location). Containment contract
+    // unchanged: a trapped exception records `childWalkError` inside the
+    // helper and the node keeps whatever was collected.
+    fill_ax_attributes(obj, &mut obj_out);
     if depth >= MAX_DEPTH {
         obj_out.insert("childrenTruncated".into(), json!(DEPTH_LIMIT));
         return Value::Object(obj_out);
@@ -687,7 +700,20 @@ pub(crate) fn tick(app: &mut App) {
     }
 
     let mut errors = Vec::new();
-    // DEMO-ONLY evidence: what does the active terminal actually hold?
+    dump_terminal_evidence(app);
+    let ax_tree = dump_ax_tree(&mut errors);
+    let direct_tree = dump_direct_tree(app, &mut errors);
+    // v1.20.23 governance batch 5 (C-class <90 fn budget): the DEMO-ONLY
+    // evidence dump and the report write split out of `tick` verbatim (body
+    // unchanged, only the location); `write_probe_report` still ends in
+    // `process::exit`, so the tail call never returns.
+    write_probe_report(state, errors, ax_tree, direct_tree);
+}
+
+/// DEMO-ONLY evidence: what does the active terminal actually hold?
+/// (v1.20.23 batch 5: moved verbatim out of `tick`.)
+#[cfg(debug_assertions)]
+fn dump_terminal_evidence(app: &App) {
     if let Some(tab) = app.sessions.active() {
         tab.with_terminal(|t| {
             eprintln!(
@@ -723,8 +749,13 @@ pub(crate) fn tick(app: &mut App) {
     } else {
         eprintln!("probe-dbg: no active session at dump time");
     }
-    let ax_tree = dump_ax_tree(&mut errors);
-    let direct_tree = dump_direct_tree(app, &mut errors);
+}
+
+/// Serialize the two tree dumps + errors to `$WEFT_AX_PROBE_DIR/<state>.json`
+/// and exit the process (the probe's one-shot contract; moved verbatim out of
+/// `tick`, v1.20.23 batch 5).
+#[cfg(debug_assertions)]
+fn write_probe_report(state: &str, errors: Vec<String>, ax_tree: Value, direct_tree: Value) -> ! {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())

@@ -21,5 +21,10 @@ pub(crate) enum PhaseOutcome {
     Abort,
 }
 
+// v1.20.23 governance batch 5 (B-class): the draw segment's build/present
+// phases moved here whole-body verbatim from `run_redraw` (declared wiring
+// in each module header — no logic change).
+pub(crate) mod build;
+pub(crate) mod present;
 pub(crate) mod pump_process;
 pub(crate) mod snapshots;

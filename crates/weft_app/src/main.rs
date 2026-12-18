@@ -156,7 +156,7 @@ use renderer::MetalRenderer;
 use std::sync::atomic::Ordering;
 use tab::Tab;
 use terminal_geometry::{dimensions_for_renderer, terminal_layout_for_renderer, TerminalLayout};
-use weft_core::blocks::{BlockId, ShellPhase};
+use weft_core::blocks::BlockId;
 use weft_core::complete::CompletePosition;
 use weft_core::config::{Action, Config};
 use weft_core::input::{KeyCode, Modifiers, MouseAction, MouseButton, MouseProtocol};
