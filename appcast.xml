@@ -2,6 +2,17 @@
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
     <channel>
         <item>
+            <title>Weft 1.20.22</title>
+            <sparkle:version>1.20.22</sparkle:version>
+            <sparkle:shortVersionString>1.20.22</sparkle:shortVersionString>
+            <link>https://github.com/chaojimaimi/weft/releases/download/v1.20.22/Weft-1.20.22.dmg</link>
+            <enclosure url="https://github.com/chaojimaimi/weft/releases/download/v1.20.22/Weft-1.20.22.dmg" length="8726289" type="application/x-bzip2-diskimage" sparkle:edSignature="jlVn12NwWxMkft/THI0MIc5VUMMaXPSv3OwH1XYj2SQOoLbS4ClkPHdlmeo7QBhfuO1Tr7YWFOsnfku6fKgrBg==" />
+            <description><![CDATA[
+                <h2>Weft 1.20.22</h2>
+                <p>See the <a href="https://github.com/chaojimaimi/weft/releases/tag/v1.20.22">release notes</a>.</p>
+            ]]></description>
+        </item>
+        <item>
             <title>Weft 1.20.21</title>
             <sparkle:version>1.20.21</sparkle:version>
             <sparkle:shortVersionString>1.20.21</sparkle:shortVersionString>
