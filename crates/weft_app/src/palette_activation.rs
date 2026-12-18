@@ -338,7 +338,7 @@ impl App {
                 }
                 // Update use count.
                 if let Some(store) = &self.palette.store {
-                    let _ = store.bump_use_count(wf.id);
+                    let _ = store.bump_use_count(wf.id); // best-effort: 频次统计失败不影响本次执行
                 }
             }
             Err(e) => {

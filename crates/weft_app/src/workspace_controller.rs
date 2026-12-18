@@ -267,6 +267,7 @@ impl App {
         if let Some(window) = self.window.as_ref() {
             let new_size =
                 winit::dpi::LogicalSize::new(doc.window.width as f64, doc.window.height as f64);
+            // best-effort: 恢复期窗口缩放，Err 即窗口已撤（workspace restore 收尾）。
             let _ = window.request_inner_size(new_size);
         }
 
@@ -424,7 +425,7 @@ impl App {
                             warn!(?e, "workspace restore: split failed, skipping subtree");
                             e
                         })
-                        .ok()
+                        .ok() // 非丢弃：失败已由上方 map_err 的 warn 处理，子树按文档跳过
                 };
             build_subtree(tab, panes, initial_pane_id, &mut split_fn);
         }

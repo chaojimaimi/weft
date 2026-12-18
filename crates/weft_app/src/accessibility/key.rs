@@ -120,7 +120,7 @@ impl AccessibilityKey {
             .sessions
             .active()
             .and_then(|tab| tab.with_terminal(|t| t.editor().completion_view().is_some()))
-            .unwrap_or(false);
+            .unwrap_or(false); // 无活动 tab/终端锁时按“补全未打开”兜底
         AccessibilityKey {
             tab_count: app.sessions.len(),
             active_idx: app.sessions.active_idx(),
@@ -165,7 +165,7 @@ pub(super) fn should_skip(
     let inside_window = now.saturating_duration_since(built_at) < AX_REBUILD_MIN_INTERVAL;
     // Batch-A binding gate: the time throttle. The fingerprint participates
     // through the truth-table contract below (equality pinned per field).
-    let _ = (last_key, key);
+    let _ = (last_key, key); // 占位绑定：真值表测试按字段钉住相等性，生产判定只用窗口
     inside_window
 }
 

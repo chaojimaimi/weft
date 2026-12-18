@@ -60,7 +60,7 @@ pub(super) fn schedule_primary_history_refresh_wakes(
         let proxy = proxy.clone();
         spawn_named("weft-tab-wake", move || {
             std::thread::sleep(delay);
-            let _ = proxy.send_event(AppEvent::Wake);
+            let _ = proxy.send_event(AppEvent::Wake); // best-effort: 事件循环已撤（上方文档：warn 只是拆除噪音）
         });
     }
 }

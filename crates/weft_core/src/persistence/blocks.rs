@@ -191,7 +191,7 @@ impl BlockStore {
         allocator.install_refill(Box::new(move || {
             let grab = || -> Result<u64, PersistenceError> {
                 let mut conn = Connection::open(&refill_path)?;
-                let _ = conn.busy_timeout(std::time::Duration::from_millis(2000));
+                let _ = conn.busy_timeout(std::time::Duration::from_millis(2000)); // best-effort: PRAGMA 在有效连接上不会失败；后续语句本身带 ? 上抛
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 tx.execute(
                     "UPDATE meta SET v = v + ?1 WHERE key = 'next_id'",
@@ -254,7 +254,7 @@ impl BlockStore {
                 },
             )
             .as_deref()
-            .and_then(|styled| serde_json::to_string(styled).ok())
+            .and_then(|styled| serde_json::to_string(styled).ok()) // 纯字符串值序列化不会失败；None → 该列为 NULL（恢复时回退纯文本）
             .filter(|json| json.len() <= MAX_STYLED_OUTPUT_JSON_BYTES);
         self.conn.execute(
             "INSERT OR REPLACE INTO blocks \
@@ -377,7 +377,7 @@ pub(crate) fn row_to_block(row: &rusqlite::Row) -> rusqlite::Result<Block> {
         output: output.into(),
         styled_output: styled_json
             .filter(|json| json.len() <= MAX_STYLED_OUTPUT_JSON_BYTES)
-            .and_then(|json| serde_json::from_str(&json).ok())
+            .and_then(|json| serde_json::from_str(&json).ok()) // 损坏 JSON 回退为无样式输出（与 tabs panes 解码策略一致）
             .map(Arc::new),
         exit_code,
         started_at: millis_to_system_time(started_ms),

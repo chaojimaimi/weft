@@ -228,8 +228,8 @@ impl AiState {
                     message: e.to_string(),
                 },
             };
-            let _ = tx.send(event);
-            // v1.8.7: wake the main event loop so poll_ai_results runs now.
+            let _ = tx.send(event); // best-effort: 接收端随应用退出销毁，结果自然丢弃
+                                    // v1.8.7: wake the main event loop so poll_ai_results runs now.
             if let Some(waker) = &waker {
                 waker();
             }
@@ -279,8 +279,8 @@ impl AiState {
                     message: e.to_string(),
                 },
             };
-            let _ = tx.send(event);
-            // v1.8.7: wake the main event loop so poll_ai_results runs now.
+            let _ = tx.send(event); // best-effort: 接收端随应用退出销毁，结果自然丢弃
+                                    // v1.8.7: wake the main event loop so poll_ai_results runs now.
             if let Some(waker) = &waker {
                 waker();
             }
@@ -332,8 +332,8 @@ impl AiState {
                 id,
                 result: result.map_err(|e| e.to_string()),
             };
-            let _ = tx.send(event);
-            // v1.8.7: wake the main event loop so poll_ai_results runs now.
+            let _ = tx.send(event); // best-effort: 接收端随应用退出销毁，结果自然丢弃
+                                    // v1.8.7: wake the main event loop so poll_ai_results runs now.
             if let Some(waker) = &waker {
                 waker();
             }

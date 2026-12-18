@@ -60,14 +60,14 @@ pub(crate) fn resolve_user_shell() -> Option<std::ffi::OsString> {
             Ok(Some(_)) => break,
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
+                    let _ = child.kill(); // best-effort: ESRCH（子进程已退出）属预期
                     let _ = child.wait(); // reap — never leave a zombie
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
             Err(_) => {
-                let _ = child.wait();
+                let _ = child.wait(); // best-effort: reap 守卫，已 reap 时报错属预期
                 return None;
             }
         }
@@ -75,7 +75,7 @@ pub(crate) fn resolve_user_shell() -> Option<std::ffi::OsString> {
     use std::io::Read;
     let mut out = String::new();
     if child.stdout.take()?.read_to_string(&mut out).is_err() {
-        let _ = child.wait();
+        let _ = child.wait(); // best-effort: reap 守卫，已 reap 时报错属预期
         return None;
     }
     let shell = out
@@ -85,7 +85,7 @@ pub(crate) fn resolve_user_shell() -> Option<std::ffi::OsString> {
         .filter(|s| s.starts_with('/'));
     let shell = shell.map(std::ffi::OsString::from);
     // Child already reaped by try_wait above; this wait is a no-op guard.
-    let _ = child.wait();
+    let _ = child.wait(); // best-effort: no-op 守卫（见上注释）
     shell
 }
 
@@ -135,21 +135,21 @@ fn resolve_login_path() -> Option<std::ffi::OsString> {
         match child.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
-                    let _ = child.kill();
+                    let _ = child.kill(); // best-effort: 子进程已退出，kill 为无害 no-op
                     return None;
                 }
                 break;
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    let _ = child.kill(); // best-effort: ESRCH 属预期
+                    let _ = child.wait(); // best-effort: reap 守卫
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(_) => {
-                let _ = child.kill();
+                let _ = child.kill(); // best-effort: 竞争退出时 ESRCH 属预期
                 return None;
             }
         }
@@ -169,7 +169,7 @@ fn is_executable_file(path: &std::path::Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
         .map(|m| m.is_file() && (m.permissions().mode() & 0o111) != 0)
-        .unwrap_or(false)
+        .unwrap_or(false) // 竞争删除/不可读 → 按不可执行兜底
 }
 
 /// Collect executable names from the *union* of all PATH sources (login
@@ -242,26 +242,26 @@ fn path_helper_path() -> Option<std::ffi::OsString> {
             Ok(Some(_)) => break,
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
+                    let _ = child.kill(); // best-effort: ESRCH（子进程已退出）属预期
                     let _ = child.wait(); // reap — never leave a zombie
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
             Err(_) => {
-                let _ = child.wait();
+                let _ = child.wait(); // best-effort: reap 守卫，已 reap 时报错属预期
                 return None;
             }
         }
     }
     let mut out = String::new();
     if child.stdout.take()?.read_to_string(&mut out).is_err() {
-        let _ = child.wait();
+        let _ = child.wait(); // best-effort: reap 守卫，已 reap 时报错属预期
         return None;
     }
     let path = extract_path_helper_path(&out).map(std::ffi::OsString::from);
     // Child already reaped by try_wait above; this wait is a no-op guard.
-    let _ = child.wait();
+    let _ = child.wait(); // best-effort: no-op 守卫（见上注释）
     path
 }
 

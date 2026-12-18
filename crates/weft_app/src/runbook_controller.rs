@@ -71,7 +71,7 @@ impl RunbookWorker {
                 while let Ok((generation, path)) = worker_rx.recv() {
                     let result = read_runbook(&path).map_err(|error| error.to_string());
                     while stale_result_rx.try_recv().is_ok() {}
-                    let _ = result_tx.try_send((generation, result));
+                    let _ = result_tx.try_send((generation, result)); // best-effort: 槽满丢的是过期代次（generation 守卫本就忽略）
                     waker();
                 }
             })
@@ -87,7 +87,7 @@ impl RunbookWorker {
     fn submit(&self, path: PathBuf) {
         while self.request_rx.try_recv().is_ok() {}
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = self.request_tx.try_send((generation, path));
+        let _ = self.request_tx.try_send((generation, path)); // best-effort: bounded(1) 刚被排空，失败即 worker 线程已亡
     }
 
     fn try_recv(&self) -> Option<Result<Vec<weft_core::runbook::RunbookEntry>, String>> {

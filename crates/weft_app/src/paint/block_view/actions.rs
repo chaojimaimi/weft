@@ -192,7 +192,7 @@ pub(super) fn push_block_header_actions(
             .iter()
             .find(|b| b.id == block_id)
             .map(|b| classify_exit(b.exit_code) == ExitClass::Failed)
-            .unwrap_or(false);
+            .unwrap_or(false); // block 查无时按“未失败”兜底（diagnose 入口不亮）
         let diagnose_active = ai_configured && block_failed;
         let mut hover_targets: Vec<([f32; 4], bool, f32)> = vec![
             (geometry.copy, copy_hovered, copy_fade),
@@ -255,7 +255,7 @@ pub(super) fn push_block_header_actions(
             .iter()
             .find(|b| b.id == block_id)
             .map(|b| b.collapsed)
-            .unwrap_or(false);
+            .unwrap_or(false); // block 查无时按展开态兜底（画 ▾ 折叠钮）
         if collapsed {
             // ▸ (right-pointing triangle).
             push_line(
@@ -394,7 +394,7 @@ pub(super) fn push_block_header_actions(
         .iter()
         .find(|b| b.id == block_id)
         .map(|b| classify_exit(b.exit_code) == ExitClass::Failed)
-        .unwrap_or(false);
+        .unwrap_or(false); // block 查无时按“未失败”兜底（hit 区域不注册）
     if ai_configured && block_failed {
         hit_regions.push(crate::overlay::HitRegion {
             x0: geometry.diagnose[0],

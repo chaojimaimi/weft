@@ -188,10 +188,10 @@ fn load_by_family(family: &str) -> Option<Font> {
 fn font_from_handle(handle: font_kit::handle::Handle) -> Option<Font> {
     match handle {
         font_kit::handle::Handle::Path { path, font_index } => {
-            Font::from_path(path, font_index).ok()
+            Font::from_path(path, font_index).ok() // None = 该候选失败，调用方回退下一字体
         }
         font_kit::handle::Handle::Memory { bytes, font_index } => {
-            Font::from_bytes(bytes, font_index).ok()
+            Font::from_bytes(bytes, font_index).ok() // 同上
         }
     }
 }

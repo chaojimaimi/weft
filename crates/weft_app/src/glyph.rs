@@ -282,7 +282,7 @@ impl GlyphAtlas {
     /// revert to 2048. Unset/invalid env → 2048 (zero behavior change).
     pub fn new(device: &Device, font_config: &FontConfig, scale_factor: f64) -> Self {
         let atlas_size = std::env::var("WEFT_TEST_ATLAS_SIZE")
-            .ok()
+            .ok() // env 未设/非法 → 2048（上方文档：零行为变化）
             .and_then(|v| v.parse::<u32>().ok())
             .filter(|&d| (128..=2048).contains(&d) && d.is_power_of_two())
             .unwrap_or(2048);

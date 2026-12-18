@@ -548,8 +548,8 @@ pub(crate) fn resolve_theme_file(
 ) -> Option<(Theme, ThemeConfig)> {
     let import = ThemeImport::from_text(name, text, ext);
     let file_cfg: Option<ThemeConfig> = match ext {
-        "toml" => toml::from_str(text).ok(),
-        "yaml" | "yml" => serde_norway::from_str(text).ok(),
+        "toml" => toml::from_str(text).ok(), // 解析失败 → None → 按函数文档上报非法主题
+        "yaml" | "yml" => serde_norway::from_str(text).ok(), // 同上
         _ => None,
     };
     match import {

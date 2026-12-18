@@ -42,6 +42,7 @@ pub(crate) fn extract_owned_pushed_rows(
     let mut lines: Vec<StyledLine> = Vec::new();
     let mut text_lines = 0u32;
     for (index, (row_text, row_styled)) in rows.iter().enumerate() {
+        // 掩码越界/缺失时按 false 兜底：视为非本 pane 所属，保守跳过。
         if !owned.get(index).copied().unwrap_or(false) || row_text.is_empty() {
             continue;
         }

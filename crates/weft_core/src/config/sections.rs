@@ -202,7 +202,7 @@ impl ThemeConfig {
         self.output
             .as_ref()
             .and_then(|o| o.enabled)
-            .unwrap_or(false)
+            .unwrap_or(false) // 未配置即默认关闭（v1.13.12 FIX-F 既定默认）
     }
 }
 

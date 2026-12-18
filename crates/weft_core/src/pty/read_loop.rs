@@ -102,12 +102,15 @@ const TUNING_MS_CAP: u64 = 1_000;
 pub(crate) fn resolve_tuning(get: impl Fn(&str) -> Option<String>) -> ReadLoopTuning {
     let mut tuning = DEFAULT_TUNING;
     if let Some(v) = get("WEFT_READ_ACTIVE_MS").and_then(|s| s.parse::<u64>().ok()) {
+        // env 未设/非法 → 保持内置默认
         tuning.stream_active_window_ms = v.min(TUNING_MS_CAP);
     }
     if let Some(v) = get("WEFT_READ_HOLD_MS").and_then(|s| s.parse::<u64>().ok()) {
+        // 同上
         tuning.hold_max_ms = v.min(TUNING_MS_CAP);
     }
     if let Some(v) = get("WEFT_READ_BATCH_BYTES").and_then(|s| s.parse::<usize>().ok()) {
+        // 同上
         // The soft target must stay under the structural EVENT_CAP hard
         // bound (read_batch's induction depends on it); 0 would flush per
         // read, degenerating the aggregation entirely.
@@ -127,7 +130,7 @@ pub(crate) fn read_tuning() -> &'static ReadLoopTuning {
 pub(crate) fn read_tuning() -> &'static ReadLoopTuning {
     static TUNING: std::sync::OnceLock<ReadLoopTuning> = std::sync::OnceLock::new();
     TUNING.get_or_init(|| {
-        let tuning = resolve_tuning(|key| std::env::var(key).ok());
+        let tuning = resolve_tuning(|key| std::env::var(key).ok()); // 未设/非法 → 内置默认
         if tuning != DEFAULT_TUNING {
             tracing::info!(?tuning, "WEFT_READ_* override applied (tuning sweep)");
         }
@@ -283,7 +286,7 @@ pub(super) async fn read_loop(
         Ok(fd) => fd,
         Err(e) => {
             tracing::error!(error = %e, "failed to create async fd for PTY read");
-            let _ = tx
+            let _ = tx // best-effort: 接收端已不存在，read_loop 随即返回
                 .send(PtyEvent::Exit(Err(format!(
                     "async fd creation failed: {e}"
                 ))))
@@ -302,7 +305,7 @@ pub(super) async fn read_loop(
     // the tee is announced at warn level because it records plaintext
     // secrets. Disabled by default: with the env unset this is dead code.
     let mut capture: Option<std::fs::File> = std::env::var("WEFT_PTY_CAPTURE")
-        .ok()
+        .ok() // env 未设时 None 是既定入口默认
         .and_then(|path| {
             use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
             match std::fs::OpenOptions::new()
@@ -312,8 +315,12 @@ pub(super) async fn read_loop(
                 .open(&path)
             {
                 Ok(f) => {
-                    let _ =
-                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                    if let Err(err) =
+                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+                    {
+                        // 已存在的明文捕获文件 chmod 失败属可感知风险，值得记录。
+                        tracing::warn!(%err, path = %path, "failed to chmod existing PTY capture file to 0600");
+                    }
                     tracing::warn!(
                         path = %path,
                         "PTY capture enabled: ALL terminal output (including secrets) is recorded in plaintext"
@@ -372,7 +379,7 @@ pub(super) async fn read_loop(
                         // Same rule as the terminal stops: bytes already
                         // read are flushed before the exit tail.
                         if let Some((held, _)) = pending.take() {
-                            let _ = flush_output(&tx, child_pid, held).await;
+                            let _ = flush_output(&tx, child_pid, held).await; // best-effort: 下一行无条件 break，返回值无消费点
                         }
                         break;
                     }
@@ -473,7 +480,7 @@ pub(super) async fn read_loop(
                 // on child exit). Receiver gone or not, the tail runs
                 // either way; the helper already SIGHUP'd on Err.
                 if let Some((held, _)) = pending.take() {
-                    let _ = flush_output(&tx, child_pid, held).await;
+                    let _ = flush_output(&tx, child_pid, held).await; // best-effort: 下一行无条件 break，返回值无消费点
                 }
                 break;
             }
@@ -576,7 +583,7 @@ pub(super) async fn read_loop(
     // v1.11.2 X2 → v1.13.6 T10 P2 (D3): Exit is enqueued behind the drained
     // backlog; the parse worker's Exit arm forces the UI wake (bypassing its
     // throttle) — the reader itself no longer wakes anyone.
-    let _ = tx.send(PtyEvent::Exit(exit_status)).await;
+    let _ = tx.send(PtyEvent::Exit(exit_status)).await; // best-effort: 接收端已随 pane 关闭
 }
 
 /// Shared Output flush (T5' second-round review P2): every send point in
@@ -597,7 +604,7 @@ async fn flush_output(tx: &mpsc::Sender<PtyEvent>, child_pid: Pid, data: Vec<u8>
     if tx.send(PtyEvent::Output(data)).await.is_err() {
         // Drop::drop runs before field drops, so SIGHUP is already sent on
         // the Pty drop path; re-kill is a harmless ESRCH no-op.
-        let _ = signal::kill(child_pid, Signal::SIGHUP);
+        let _ = signal::kill(child_pid, Signal::SIGHUP); // best-effort: ESRCH 属预期（Pty Drop 路径已杀）
         return false;
     }
     true

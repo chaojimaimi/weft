@@ -141,7 +141,7 @@ unsafe fn set_frame_size_sync_drawable(
     let scale: f64 = unsafe { msg_send![layer, contentsScale] };
     unsafe {
         let drawable = objc2_foundation::NSSize::new(size.width * scale, size.height * scale);
-        let _: () = msg_send![layer, setDrawableSize: drawable];
+        let _: () = msg_send![layer, setDrawableSize: drawable]; // best-effort: void 返回绑定（缩放 pull 路径，失败仅延迟一帧）
     }
     // PLAN_zoom appendix G (field round 3): supply the animation frame
     // HERE. `displayLayer:` never dispatched in this environment -- the
@@ -246,6 +246,7 @@ unsafe extern "C" fn set_frame_size_imp(
                     // no-change path (NSView bookkeeping), it just skips the
                     // drawable work.
                     let _: () = msg_send![
+                        // best-effort: void 返回绑定，异常由外层 exception::catch 记 error
                         super(this, objc2_app_kit::NSView::class()),
                         setFrameSize: size
                     ];
@@ -285,6 +286,7 @@ unsafe extern "C" fn set_frame_size_imp(
         let forwarded = unsafe {
             objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
                 let _: () = msg_send![
+                    // best-effort: void 返回绑定，异常由下方 forwarded 分支记 error
                     super(this, objc2_app_kit::NSView::class()),
                     setFrameSize: size
                 ];
@@ -471,7 +473,7 @@ pub(crate) fn install_display_layer_hook(window: &winit::window::Window) {
         // SAFETY: plain `setDelegate:` on the live layer; the unretained
         // delegate (the view) outlives it.
         unsafe {
-            let _: () = msg_send![layer, setDelegate: Retained::as_ptr(&view)];
+            let _: () = msg_send![layer, setDelegate: Retained::as_ptr(&view)]; // best-effort: void 返回绑定，panic 由外层 unwrap_or_else 记 error
         }
         // PLAN_zoom appendix F-3A (A1, the 1.12.11 field-failure ROOT
         // cause): CALayer's needsDisplayOnBoundsChange defaults to NO -- a
@@ -485,7 +487,7 @@ pub(crate) fn install_display_layer_hook(window: &winit::window::Window) {
         // inert trigger should a future macOS dispatch the delegate.
         // SAFETY: plain setter on the live layer.
         unsafe {
-            let _: () = msg_send![layer, setNeedsDisplayOnBoundsChange: true];
+            let _: () = msg_send![layer, setNeedsDisplayOnBoundsChange: true]; // best-effort: void 返回绑定（同上兜底）
         }
         tracing::debug!("displayLayer delegate armed: view -> metal layer");
     }))
@@ -520,7 +522,7 @@ fn notify_resize_wake() {
     if let Some(proxy) = proxy {
         // EventLoopClosed after loop teardown is by-design to ignore
         // (allowlist M-C convention: wakeup send failures are silent).
-        let _ = proxy.send_event(crate::AppEvent::Wake);
+        let _ = proxy.send_event(crate::AppEvent::Wake); // best-effort: EventLoopClosed（上方注释：既定忽略约定）
     }
 }
 
@@ -535,7 +537,7 @@ unsafe extern "C" fn display_layer_imp(
     _cmd: objc2::runtime::Sel,
     layer: *mut objc2::runtime::AnyObject,
 ) {
-    let _ = this; // no super obligation: displayLayer: is not an NSView lifecycle method
+    let _ = this; // no super obligation: displayLayer: is not an NSView lifecycle method（占位绑定，非失败丢弃）
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if !crate::paint::zoom_render::pull_enabled() || layer.is_null() {
             return;

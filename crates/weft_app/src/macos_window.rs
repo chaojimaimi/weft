@@ -81,15 +81,15 @@ pub(crate) unsafe fn attach_layer_to_nsview(layer: &MetalLayer, window: &Window,
     // The `expect`/`panic!` above are programming errors and stay outside
     // the guard so they still propagate normally.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-        let _: () = msg_send![ns_view, setWantsLayer: true];
-        let _: () = msg_send![ns_view, setLayer: layer_ptr];
+        let _: () = msg_send![ns_view, setWantsLayer: true]; // best-effort: void 返回绑定，panic 由下方 unwrap_or_else 记 error
+        let _: () = msg_send![ns_view, setLayer: layer_ptr]; // best-effort: 同上
         // Retina: the backing store (drawable) is physical pixels; tell the layer its
         // contents are at the window scale so it isn't displayed at the wrong density.
-        let _: () = msg_send![layer_ptr, setContentsScale: scale];
+        let _: () = msg_send![layer_ptr, setContentsScale: scale]; // best-effort: 同上（panic 由外层 catch_unwind 记 error）
         // Metal renders with a top-left origin (framebuffer row 0 = top). The vertex
         // shader already maps logical-top → clip-top, so the drawable is upright; do NOT
         // set geometryFlipped (it would composite the framebuffer upside-down).
-        let _: () = msg_send![layer_ptr, setGeometryFlipped: false];
+        let _: () = msg_send![layer_ptr, setGeometryFlipped: false]; // best-effort: 同上
     }))
     .unwrap_or_else(|_| {
         tracing::error!(
@@ -119,6 +119,7 @@ pub(crate) fn configure_titlebar(window: &Window) {
     // runtime assertion (matching the set_dock_icon defensive pattern), even
     // though these typed setters are nominally safe.
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        // best-effort: panic 由尾部 map_err 记 warn。
         let raw = match window.window_handle() {
             Ok(h) => h.as_raw(),
             Err(_) => return,
@@ -227,7 +228,7 @@ pub(crate) unsafe fn set_layer_opaque(layer: &MetalLayer, opaque: bool) {
     // VULN-005: an ObjC assertion in setOpaque: must not abort the app —
     // worst case the layer keeps its previous opacity.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-        let _: () = msg_send![layer_ptr, setOpaque: opaque];
+        let _: () = msg_send![layer_ptr, setOpaque: opaque]; // best-effort: void 返回绑定，panic 由下方 unwrap_or_else 记 error
     }))
     .unwrap_or_else(|_| {
         tracing::error!("set_layer_opaque: ObjC panic in setOpaque:; keeping the previous opacity");
@@ -296,7 +297,7 @@ pub(crate) fn set_window_opaque(window: &Window, opaque: bool) -> bool {
         }
         true
     }))
-    .unwrap_or(false)
+    .unwrap_or(false) // ObjC panic 按“未应用”兜底（调用方保留旧透明度）
 }
 
 // ── v1.13.17 S1: traffic-light gap drag + double-click system preference ──

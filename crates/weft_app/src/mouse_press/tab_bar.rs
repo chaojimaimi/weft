@@ -169,12 +169,12 @@ impl App {
             .tab_bar
             .last_titlebar_click
             .map(|t| now.duration_since(t) < std::time::Duration::from_millis(500))
-            .unwrap_or(false);
-        // Diagnostic chain (AGENTS.md §1 调试纪律): the extracted function
-        // must keep the press-location + double-click evidence that the
-        // former inline block logged — this is the ONLY log the
-        // traffic-light-gap path emits (its `tab_bar_target_at` result is
-        // not consulted).
+            .unwrap_or(false); // 无历史点击即首击，非双击（既定默认）
+                               // Diagnostic chain (AGENTS.md §1 调试纪律): the extracted function
+                               // must keep the press-location + double-click evidence that the
+                               // former inline block logged — this is the ONLY log the
+                               // traffic-light-gap path emits (its `tab_bar_target_at` result is
+                               // not consulted).
         tracing::debug!(
             "TAB_DRAG_DIAG: titlebar background press at ({}, {}), double={is_double}, will drag_window or apply the double-click preference",
             x, y

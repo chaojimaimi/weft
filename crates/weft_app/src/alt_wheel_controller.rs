@@ -23,12 +23,12 @@ impl App {
             .sessions
             .active()
             .and_then(|tab| tab.with_terminal(|t| t.is_alt_screen_history_peek()))
-            .unwrap_or(false);
-        // Feed the gate only Shift gestures' signed rows (up = positive):
-        // entry requires Shift anyway, so plain-wheel travel must not
-        // accumulate toward the threshold across separate gestures (a
-        // later 1-line Shift flick would otherwise enter peek). The gate
-        // also enforces the 400ms post-exit lockout (see `PeekEntryGate`).
+            .unwrap_or(false); // 无活动 tab 按“不在 peek”兜底（空 tabs 瞬态，手势整体忽略）
+                               // Feed the gate only Shift gestures' signed rows (up = positive):
+                               // entry requires Shift anyway, so plain-wheel travel must not
+                               // accumulate toward the threshold across separate gestures (a
+                               // later 1-line Shift flick would otherwise enter peek). The gate
+                               // also enforces the 400ms post-exit lockout (see `PeekEntryGate`).
         let entry_allowed = self
             .sessions
             .active_mut()
@@ -38,7 +38,7 @@ impl App {
                     if shift { rows as f32 } else { 0.0 },
                 )
             })
-            .unwrap_or(false);
+            .unwrap_or(false); // 无活动 tab 时门禁不允许进入 peek（手势整体忽略）
         match crate::alt_peek::route(peeking, shift, up, entry_allowed) {
             crate::alt_peek::AltWheelAction::ForwardArrows { up } => {
                 // Plain wheel, no peek: Up/Down arrow keys let the TUI
@@ -86,7 +86,7 @@ impl App {
                     .sessions
                     .active()
                     .and_then(|tab| tab.with_terminal(|t| t.block_tracker().bootstrap_ready()))
-                    .unwrap_or(false);
+                    .unwrap_or(false); // 无活动 tab 时无历史可 peek，按未就绪兜底
                 if bootstrap {
                     if let Some(tab) = self.sessions.active_mut() {
                         tab.with_terminal(|t| t.set_alt_screen_history_peek(true));

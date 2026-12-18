@@ -472,7 +472,7 @@ impl App {
                     !t.is_alt_screen_active() && t.primary_screen_owns_live_view()
                 })
             })
-            .unwrap_or(false);
+            .unwrap_or(false); // 无活动 tab 按“非主屏活动视图”兜底（后续分支自会处理）
         let (adj_x, adj_y, gutter_delta) = if layout.contains_content(x, y) {
             let content_rect: weft_core::pane_layout::Rect = [
                 layout.content.left as f32,

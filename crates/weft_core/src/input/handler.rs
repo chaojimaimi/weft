@@ -177,7 +177,7 @@ impl InputHandler {
         if self.sgr_mouse {
             let suffix = if release { 'm' } else { 'M' };
             let mut buf = Vec::with_capacity(16);
-            let _ = write!(buf, "\x1b[<{pb};{px};{py}{suffix}");
+            let _ = write!(buf, "\x1b[<{pb};{px};{py}{suffix}"); // Vec 写入不会失败
             Some(buf)
         } else {
             if release {
@@ -273,7 +273,7 @@ impl InputHandler {
 
         if self.sgr_mouse {
             let mut buf = Vec::with_capacity(16);
-            let _ = write!(buf, "\x1b[<{pb};{px};{py}M");
+            let _ = write!(buf, "\x1b[<{pb};{px};{py}M"); // Vec 写入不会失败
             Some(buf)
         } else {
             // Legacy: coords > 223 can't be encoded — drop.
@@ -478,7 +478,7 @@ impl InputHandler {
     /// (no `String` allocation, no formatter machinery).
     fn csi_with_mod(&self, param: u8, final_byte: u8, mod_code: u8) -> Vec<u8> {
         let mut buf = Vec::with_capacity(8);
-        let _ = write!(buf, "\x1b[{param};{mod_code}");
+        let _ = write!(buf, "\x1b[{param};{mod_code}"); // Vec 写入不会失败
         buf.push(final_byte);
         buf
     }
@@ -489,9 +489,9 @@ impl InputHandler {
         let mut buf = Vec::with_capacity(8);
         if has_mods {
             let m = self.modifier_code(mods);
-            let _ = write!(buf, "\x1b[{code};{m}~");
+            let _ = write!(buf, "\x1b[{code};{m}~"); // Vec 写入不会失败
         } else {
-            let _ = write!(buf, "\x1b[{code}~");
+            let _ = write!(buf, "\x1b[{code}~"); // Vec 写入不会失败
         }
         buf
     }

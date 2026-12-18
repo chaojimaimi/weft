@@ -534,6 +534,7 @@ unsafe fn zoom_imp_forward_super(
     // SAFETY: super lookup starts at NSWindow (WinitWindow's superclass),
     // forwarding instead of recursing (setFrameSize pattern).
     let _: () = unsafe { msg_send![super(this, objc2_app_kit::NSWindow::class()), zoom: sender] };
+    // best-effort: void 返回绑定（super 转发，无失败返回值）
 }
 
 /// The zoom: IMP body: invocation telemetry, geometry reads (styleMask /
@@ -679,7 +680,7 @@ pub(crate) fn self_zoom_test_tick(window: &winit::window::Window) {
     let started = *SELF_ZOOM_TEST_START.get_or_init(std::time::Instant::now);
     let n = SELF_ZOOM_TEST_FIRED.load(std::sync::atomic::Ordering::Acquire);
     let base = std::env::var_os("WEFT_SELF_ZOOM_TEST_DELAY")
-        .and_then(|v| v.into_string().ok())
+        .and_then(|v| v.into_string().ok()) // env 未设/非法 → 默认 2 次 rig fire
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(2);
     // WP2 A2 (PLAN_v1181_WP2 §4-A2 item 1): with the giant precharge rig
@@ -732,7 +733,7 @@ pub(crate) fn self_zoom_test_tick(window: &winit::window::Window) {
         // SAFETY: `zoom:` on a live NSWindow -- our injected IMP intercepts
         // it (nil sender, the same shape winit's set_maximized sends).
         let nil_sender: *mut AnyObject = std::ptr::null_mut();
-        let _: () = unsafe { msg_send![Retained::as_ptr(&ns_window), zoom: nil_sender] };
+        let _: () = unsafe { msg_send![Retained::as_ptr(&ns_window), zoom: nil_sender] }; // best-effort: void 返回绑定，panic 由下方 unwrap_or_else 记 error
         tracing::info!("self-zoom test rig: zoom: fired");
     }))
     .unwrap_or_else(|_| {

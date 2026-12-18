@@ -33,7 +33,7 @@ static FIRST_FRAME_REPORTED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn start_startup_clock() {
     if flag_enabled(std::env::var_os(ENV_NAME).as_deref()) {
-        let _ = STARTUP_BEGIN.set(Instant::now());
+        let _ = STARTUP_BEGIN.set(Instant::now()); // best-effort: init-once 时钟锚点，重复启动才失败
     }
 }
 
@@ -339,7 +339,7 @@ fn instant_resident_bytes() -> u64 {
         .args(["-o", "rss=", "-p", &std::process::id().to_string()])
         .output();
     output
-        .ok()
+        .ok() // ps 不可用/失败 → u64::MAX（idle 门禁按未达标归类，见下方文档）
         .filter(|output| output.status.success())
         .and_then(|output| String::from_utf8(output.stdout).ok())
         .and_then(|text| parse_rss_kib(&text))
@@ -356,7 +356,7 @@ fn writable_resident_bytes() -> u64 {
         .args(["-summary", &std::process::id().to_string()])
         .output();
     output
-        .ok()
+        .ok() // 同上：vmmap 失败按 u64::MAX 兜底
         .filter(|output| output.status.success())
         .and_then(|output| String::from_utf8(output.stdout).ok())
         .and_then(|text| parse_writable_resident(&text))

@@ -101,7 +101,7 @@ pub(crate) fn pane_divider_edges(
                 }
             }
             // Suppress unused warning on id_b (kept for clarity).
-            let _ = id_b;
+            let _ = id_b; // 占位绑定：id_b 仅用于对称遍历（见上注释）
         }
     }
 

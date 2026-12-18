@@ -408,7 +408,7 @@ impl App {
         self.sessions
             .active()
             .and_then(|tab| tab.with_terminal(|t| t.show_block_view()))
-            .unwrap_or(false)
+            .unwrap_or(false) // 无活动 tab 按“非 block view”兜底（调度一致性默认）
     }
 
     /// True when the foreground program has grabbed the mouse (mouse reporting
@@ -424,7 +424,7 @@ impl App {
         self.sessions
             .active()
             .and_then(|tab| tab.with_terminal(|t| t.mouse_protocol() != MouseProtocol::Off))
-            .unwrap_or(false)
+            .unwrap_or(false) // 无活动 tab 按“程序未抓鼠标”兜底（正常终端选择行为）
     }
 
     /// Which foldable block (if any) owns the physical-pixel `y`. Returns

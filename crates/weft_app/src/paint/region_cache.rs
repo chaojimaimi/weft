@@ -333,6 +333,7 @@ impl RegionLiveCache {
 
     /// Immutable borrow of the pane's snapshot (layout/caret lifetime domain).
     pub(crate) fn state(&self, pane_session_id: u64) -> Option<Ref<'_, PaneRegionState>> {
+        // Err（窗格不存在/已被借走）→ None，调用方按 Option 语义处理。
         Ref::filter_map(self.panes.borrow(), |map| map.get(&pane_session_id)).ok()
     }
 
@@ -472,7 +473,7 @@ pub(crate) fn region_source_for<'a>(
         .block_tracker()
         .in_flight()
         .map(|live| live.screen_origin)
-        .unwrap_or(false);
+        .unwrap_or(false); // in_flight 缺失按“clamp 生效”兜底（上方注释的既定语义）
     Some(RegionSource {
         grid,
         begin_position,

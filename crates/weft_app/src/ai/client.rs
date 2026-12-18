@@ -230,7 +230,7 @@ pub async fn fetch_ollama_models(http: &HttpClient, base_url: &str) -> AiResult<
         .ok_or_else(|| AiError::Parse("missing 'models' array".into()))?;
     let out: Vec<TagModel> = models
         .iter()
-        .filter_map(|m| serde_json::from_value(m.clone()).ok())
+        .filter_map(|m| serde_json::from_value(m.clone()).ok()) // 个别条目不合 schema 时跳过（对第三方列表宽容）
         .collect();
     Ok(out)
 }
@@ -478,6 +478,7 @@ impl OllamaBackend {
                     .get("done")
                     .and_then(|d| d.as_bool())
                     .unwrap_or(false)
+                // 无 done 字段按“流未结束”继续累积
                 {
                     if acc.trim().is_empty() {
                         return Err(AiError::Empty);

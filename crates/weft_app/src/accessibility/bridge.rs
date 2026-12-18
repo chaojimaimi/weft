@@ -31,7 +31,7 @@ use crate::AppEvent;
 static EVENT_PROXY: OnceLock<EventLoopProxy<AppEvent>> = OnceLock::new();
 
 pub(crate) fn install_event_proxy(proxy: EventLoopProxy<AppEvent>) {
-    let _ = EVENT_PROXY.set(proxy);
+    let _ = EVENT_PROXY.set(proxy); // best-effort: 重复安装才是失败态，init-once 语义下忽略首个之后的所有
 }
 
 pub(super) fn view_space_frame(bounds: [f32; 4], scale: f64) -> NSRect {
@@ -182,7 +182,7 @@ impl AccessibilityBridge {
         }
 
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-            let raw = window.window_handle().ok().map(|handle| handle.as_raw());
+            let raw = window.window_handle().ok().map(|handle| handle.as_raw()); // None 由下方 let-else 早退处理
             let Some(RawWindowHandle::AppKit(appkit)) = raw else {
                 return false;
             };
@@ -317,6 +317,7 @@ impl AccessibilityBridge {
                             as *const WeftAccessibilityElement)
                             .cast::<AnyObject>();
                         let _: () = NSAccessibilityPostNotification(
+                            // best-effort: VoiceOver 焦点通知，无失败返回值
                             element_object,
                             NSAccessibilityFocusedUIElementChangedNotification,
                         );

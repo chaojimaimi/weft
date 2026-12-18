@@ -563,12 +563,13 @@ impl Tab {
             .with_terminal(|t| {
                 t.block_tracker().phase() == weft_core::blocks::ShellPhase::CommandExecuting
             })
-            .unwrap_or(false);
+            .unwrap_or(false); // 终端锁不可用按“非执行中”兜底（P2 TOCTOU 登记的既定快照语义）
         if !executing {
             self.snap_to_bottom();
         } else if self
             .with_terminal(|t| t.is_alt_screen_active())
             .unwrap_or(false)
+        // 同上，锁不可用按“非 alt-screen”兜底
         {
             // Round 4 review (LOW-1): inside an alternate-screen child
             // (vim/less) the BlockView is not rendered — a snapshot bypass

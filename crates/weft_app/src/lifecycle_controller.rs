@@ -134,7 +134,7 @@ impl App {
             .sessions
             .tab_mut(removed_idx)
             .map(crate::tab::Tab::begin_close)
-            .unwrap_or(false);
+            .unwrap_or(false); // tab 索引越界按“同步关闭”兜底（下方立即走收尾路径）
         if async_pending {
             // P1-1b: arm the close watchdog — a SIGHUP-immune child may keep
             // the reader alive forever; the one-shot wake guarantees the
@@ -196,7 +196,7 @@ impl App {
                 // EventLoopClosed = loop already gone (teardown won the race)
                 // — silent by design, the repo-wide wake convention
                 // (app_runtime.rs:145-150).
-                let _ = proxy.send_event(AppEvent::Wake);
+                let _ = proxy.send_event(AppEvent::Wake); // best-effort: EventLoopClosed（上方注释：仓库级既定约定）
             })
         {
             tracing::warn!(?error, "weft-close-watchdog spawn failed");

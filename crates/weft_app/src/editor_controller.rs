@@ -102,7 +102,7 @@ impl App {
             .sessions
             .active_mut()
             .and_then(|tab| tab.with_terminal(|t| t.editor().is_searching()))
-            .unwrap_or(false);
+            .unwrap_or(false); // 无活动 tab 时按“非搜索模式”兜底（按键走后续路径）
         if searching {
             if let Some(mut t) = self
                 .sessions
@@ -148,7 +148,7 @@ impl App {
             .sessions
             .active_mut()
             .and_then(|tab| tab.with_terminal(|t| t.editor().is_completing()))
-            .unwrap_or(false);
+            .unwrap_or(false); // 无活动 tab 时按“非补全模式”兜底（按键走后续路径）
         if completing {
             use crate::paint::command_surface::CommandSurfaceKeyAction;
             let consumed =

@@ -365,7 +365,7 @@ impl FlatStorage {
         for run in runs {
             for _ in 0..run.count.get() {
                 let end = base + off + run.info.utf8_bytes.get() as usize;
-                let text = std::str::from_utf8(self.content[base + off..end].as_bytes()).ok();
+                let text = std::str::from_utf8(self.content[base + off..end].as_bytes()).ok(); // grid 内容恒为 UTF-8，None 仅为防御
                 let is_blank = text.is_none_or(|s| {
                     let mut chars = s.chars();
                     matches!(chars.next(), Some(' ')) && chars.next().is_none()

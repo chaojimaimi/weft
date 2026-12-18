@@ -696,6 +696,7 @@ impl App {
         // position SECOND -- under either anchor interpretation the step
         // lands at exactly (x, y, w, h), and winit's position flip reads the
         // already-updated frame size.
+        // best-effort: Err 即窗口已撤（zoom 动画步进期），后续 set_outer_position 同样安全降级。
         let _ = window.request_inner_size(winit::dpi::LogicalSize::new(w, h));
         window.set_outer_position(winit::dpi::LogicalPosition::new(x, y));
         crate::macos_zoom::zoom_anim_advance((x, y, w, h));

@@ -182,7 +182,7 @@ pub(crate) fn gpu_completion_rx() -> Receiver<FrameGpuComplete> {
     let (tx, rx) = mpsc::channel::<FrameGpuComplete>();
     // Ignore the error if a previous test/probe already installed a sender —
     // the receiver from that earlier call is the live one.
-    let _ = GPU_CHANNEL.set(tx);
+    let _ = GPU_CHANNEL.set(tx); // best-effort: 重复安装才失败，首个通道即 live 通道（上方注释）
     rx
 }
 

@@ -40,7 +40,7 @@ impl App {
             .sessions
             .tab_mut(idx)
             .map(crate::tab::Tab::begin_close)
-            .unwrap_or(false);
+            .unwrap_or(false); // 索引越界按“同步关闭”兜底（立即走收尾路径）
         if async_pending {
             // P1-1b: arm the close watchdog (see close_tab) — background
             // closes are equally exposed to SIGHUP-immune children.

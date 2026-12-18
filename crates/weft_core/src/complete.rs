@@ -260,10 +260,10 @@ pub fn path_matches(prefix: &str, cwd: &str) -> Vec<Match> {
         if is_hidden && !show_hidden {
             continue;
         }
-        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        // Label keeps the raw file name (dropdown shows `Application Support/`);
-        // only the insert is escaped (`Application\ Support/`). The trailing
-        // `/` is appended after escaping — the separator is never escaped.
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false); // 目录项竞争删除时按普通文件兜底
+                                                                             // Label keeps the raw file name (dropdown shows `Application Support/`);
+                                                                             // only the insert is escaped (`Application\ Support/`). The trailing
+                                                                             // `/` is appended after escaping — the separator is never escaped.
         let label = if is_dir {
             format!("{name}/")
         } else {

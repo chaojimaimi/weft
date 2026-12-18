@@ -187,11 +187,11 @@ impl App {
         let footer_exhausted_snapshot = self.panel.open
             && tab
                 .with_terminal(|t| t.block_tracker().footer_exhausted())
-                .unwrap_or(false);
-        // T10 P1: the active pane's guard plus every background pane's guard
-        // are scoped to this block — `clear_background_grid_dirty` below
-        // re-locks the background panes, so the guards MUST drop first
-        // (D9 rule 2: no nested locks).
+                .unwrap_or(false); // 终端锁不可用按“未穷尽”兜底（快照仅用于渲染判定）
+                                   // T10 P1: the active pane's guard plus every background pane's guard
+                                   // are scoped to this block — `clear_background_grid_dirty` below
+                                   // re-locks the background panes, so the guards MUST drop first
+                                   // (D9 rule 2: no nested locks).
         {
             let crate::tab::PaneViewSet {
                 active: pane,

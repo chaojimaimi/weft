@@ -263,7 +263,7 @@ impl App {
             if let Some(action) = palette_alt_chord_action(key, mods) {
                 let selected = self.palette.results.get(self.palette.selection);
                 if manage_action_allowed(action, selected) {
-                    let _ = self.handle_palette_action(action.verb());
+                    let _ = self.handle_palette_action(action.verb()); // 返回值仅是消费提示；本路径固定返回 Some(true)
                     return Some(true);
                 }
             }

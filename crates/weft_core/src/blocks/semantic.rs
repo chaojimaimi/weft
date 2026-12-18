@@ -92,7 +92,7 @@ impl SemanticOutput {
         let index = u32::try_from(index).ok()?;
         self.lines
             .binary_search_by_key(&index, |line| line.line)
-            .ok()
+            .ok() // NotFound 即正常 None 语义，非失败丢弃
             .map(|position| &self.lines[position])
     }
 

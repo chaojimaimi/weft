@@ -278,10 +278,10 @@ pub(crate) fn first_run_welcome() -> Option<String> {
     }
     // Create marker immediately (best-effort). Even if the printf write
     // fails later, we don't want to re-show the welcome on every launch.
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(&marker, b"1");
-    // Leading space: shells with HIST_IGNORE_SPACE enabled (NOT a zsh default —
-    // it needs an explicit `setopt`) keep it out of history; otherwise it lands there.
+    let _ = std::fs::create_dir_all(&dir); // best-effort: 标记写失败也只在下次启动重显欢迎页
+    let _ = std::fs::write(&marker, b"1"); // best-effort: 同上，不因标记失败阻断首次运行
+                                           // Leading space: shells with HIST_IGNORE_SPACE enabled (NOT a zsh default —
+                                           // it needs an explicit `setopt`) keep it out of history; otherwise it lands there.
     Some(welcome_banner_command(env!("CARGO_PKG_VERSION")))
 }
 
@@ -339,7 +339,7 @@ pub(crate) fn shell_integration_env(shell: &str) -> Vec<(String, String)> {
         return env;
     };
     let base_len = env.len();
-    let orig_zdotdir = std::env::var("ZDOTDIR").ok();
+    let orig_zdotdir = std::env::var("ZDOTDIR").ok(); // 未设即 None，子 shell 无需还原
     env.extend(
         plan.child_env(orig_zdotdir.as_deref())
             .into_iter()

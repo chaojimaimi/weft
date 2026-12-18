@@ -768,7 +768,7 @@ fn register_gpu_completion_handler(command_buffer: &metal::CommandBufferRef) {
     let frame_id = command_buffer
         .label()
         .strip_prefix("weft-frame-")
-        .and_then(|s| s.parse::<u64>().ok())
+        .and_then(|s| s.parse::<u64>().ok()) // 非 weft 帧标签 → frame_id=0（探针按未标记帧归类）
         .unwrap_or(0);
     // ConcreteBlock::new wraps the closure; .copy() moves it to the heap as an
     // RcBlock that derefs to Block<...>, which is what add_completed_handler
@@ -779,6 +779,7 @@ fn register_gpu_completion_handler(command_buffer: &metal::CommandBufferRef) {
         // Channel send errors (receiver dropped during shutdown) are ignored —
         // the trace is best-effort and must never panic the GPU thread.
         let _ = tx.send(crate::frame_trace::FrameGpuComplete { frame_id, gpu_us });
+        // best-effort: 接收端随关机销毁（上方注释）
     })
     .copy();
     command_buffer.add_completed_handler(&block);

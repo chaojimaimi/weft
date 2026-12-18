@@ -211,7 +211,7 @@ pub fn export_config_document(
         .open(&tmp)
         .and_then(|mut file| file.write_all(&bytes));
     if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp); // best-effort: 原始错误已上抛，残留 .tmp 可接受
         return Err(ConfigTransferError::Write(e));
     }
     // VULN-008: land the export at 0600, BEFORE the rename (rename(2) keeps
@@ -225,7 +225,7 @@ pub fn export_config_document(
         );
     }
     if let Err(e) = std::fs::rename(&tmp, destination) {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp); // best-effort: 原始错误已上抛，残留 .tmp 可接受
         return Err(ConfigTransferError::Write(e));
     }
     Ok(())
@@ -241,10 +241,10 @@ fn canonical_toml_bytes(source: &Config, dest: &Path) -> Result<Vec<u8>, ConfigT
         other => ConfigTransferError::Write(std::io::Error::other(other.to_string())),
     })?;
     let bytes = std::fs::read(&tmp).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp); // best-effort: 原始错误已上抛，残留 .tmp 可接受
         ConfigTransferError::Read(e)
     })?;
-    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&tmp); // best-effort: 失败仅遗留一份临时副本
     Ok(bytes)
 }
 
@@ -311,7 +311,7 @@ pub fn import_config_document(
             if let Err(e) =
                 std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600))
             {
-                let _ = std::fs::remove_file(&backup);
+                let _ = std::fs::remove_file(&backup); // best-effort: 原始错误已上抛，残留备份可接受
                 return Err(ConfigTransferError::Backup(e));
             }
         }
@@ -330,17 +330,17 @@ pub fn import_config_document(
         .open(&tmp)
         .and_then(|mut file| file.write_all(&bytes));
     if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp); // best-effort: 原始错误已上抛，残留 .tmp 可接受
         return Err(ConfigTransferError::Write(e));
     }
     // VULN-008: chmod BEFORE the rename — rename(2) keeps the tmp inode's
     // permissions, so the imported config never lands world-readable.
     if let Err(e) = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)) {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp); // best-effort: 原始错误已上抛，残留 .tmp 可接受
         return Err(ConfigTransferError::Write(e));
     }
     if let Err(e) = std::fs::rename(&tmp, config_path) {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp); // best-effort: 原始错误已上抛，残留 .tmp 可接受
         return Err(ConfigTransferError::Write(e));
     }
 

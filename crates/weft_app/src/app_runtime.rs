@@ -57,14 +57,14 @@ impl ApplicationHandler<AppEvent> for App {
                     schedule_primary_history_refresh_wakes(self.sessions.tabs_mut(), &self.proxy);
                     if self.sessions.tabs().iter().any(|tab| {
                         tab.with_terminal(|t| t.primary_screen_exit_pending())
-                            .unwrap_or(false)
+                            .unwrap_or(false) // 无终端锁的 tab 按“无待决退出”兜底
                     }) {
                         let proxy = self.proxy.clone();
                         schedule_synchronized_output_watchdog(
                             self.screen_exit_watchdog_pending.clone(),
                             weft_core::vt::PRIMARY_SCREEN_EXIT_SETTLE_DELAY,
                             move || {
-                                let _ = proxy.send_event(AppEvent::Wake);
+                                let _ = proxy.send_event(AppEvent::Wake); // best-effort: 事件循环已撤时无需唤醒
                             },
                         );
                     }
@@ -72,7 +72,7 @@ impl ApplicationHandler<AppEvent> for App {
                         .sessions
                         .active()
                         .and_then(|tab| tab.with_terminal(|t| t.synchronized_output()))
-                        .unwrap_or(false);
+                        .unwrap_or(false); // 无活动 tab 按“非同步输出”兜底
                     let any_synchronized = self
                         .sessions
                         .tabs()
@@ -89,7 +89,7 @@ impl ApplicationHandler<AppEvent> for App {
                                 .clone(),
                             weft_core::vt::SYNCHRONIZED_OUTPUT_TIMEOUT,
                             move || {
-                                let _ = proxy.send_event(AppEvent::Wake);
+                                let _ = proxy.send_event(AppEvent::Wake); // best-effort: 事件循环已撤时无需唤醒
                             },
                         );
                     }
@@ -597,6 +597,7 @@ impl ApplicationHandler<AppEvent> for App {
                 }
                 std::thread::sleep(performance_probe::sample_duration());
                 let _ = probe_proxy.send_event(AppEvent::PerformanceProbeFinish);
+                // best-effort: 事件循环已撤时探针结果无处投递
             });
         }
 
@@ -606,10 +607,10 @@ impl ApplicationHandler<AppEvent> for App {
         if let Some(path) = Config::config_path() {
             let reload_proxy = self.proxy.clone();
             spawn_named("weft-config", move || {
-                let mut last = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+                let mut last = std::fs::metadata(&path).and_then(|m| m.modified()).ok(); // None 参与 != 比较：文件暂时不可读按“已变化”触发重载
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(1));
-                    let cur = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+                    let cur = std::fs::metadata(&path).and_then(|m| m.modified()).ok(); // 同上
                     if cur != last {
                         last = cur;
                         if reload_proxy.send_event(AppEvent::ConfigReload).is_err() {

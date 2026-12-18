@@ -416,16 +416,16 @@ impl App {
                 // AppEvent::Wake stays payload-less (runbook/AI workers keep
                 // the Fn() form, asymmetry documented in PROGRESS).
                 tracing::debug!(generation, "completion worker wake");
-                let _ = completion_proxy.send_event(AppEvent::Wake);
+                let _ = completion_proxy.send_event(AppEvent::Wake); // best-effort: EventLoopClosed 即循环已撤（wakeup 既定约定）
             }),
             runbook_worker: runbook_controller::RunbookWorker::new(move || {
-                let _ = runbook_proxy.send_event(AppEvent::Wake);
+                let _ = runbook_proxy.send_event(AppEvent::Wake); // best-effort: 同上
             }),
             bookmarked_blocks: std::sync::Arc::new(std::collections::HashSet::new()),
             ai_state: ai::AiState::new_with_waker(
                 ai_config_snapshot,
                 Some(std::sync::Arc::new(move || {
-                    let _ = ai_proxy.send_event(AppEvent::Wake);
+                    let _ = ai_proxy.send_event(AppEvent::Wake); // best-effort: 同上
                 })),
             ),
             block_diagnose_state: std::collections::HashMap::new(),

@@ -660,6 +660,7 @@ impl App {
             r.set_opacity(draft_opacity);
         }
         if let Some(window) = &self.window {
+            // 返回值是“是否已应用”观测 bool；ObjC panic 已由 set_window_opaque 内部记 error。
             let _ = crate::macos_window::set_window_opaque(window, new_opacity >= 1.0);
         }
 
@@ -704,6 +705,7 @@ impl App {
             r.set_opacity(config.window.opacity);
         }
         if let Some(window) = &self.window {
+            // 同上：观测 bool，失败已在 set_window_opaque 内部记日志。
             let _ = crate::macos_window::set_window_opaque(window, cfg_opacity >= 1.0);
         }
 

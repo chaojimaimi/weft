@@ -171,7 +171,7 @@ impl Tab {
         // checklist shows a stale history entry.
         let active = self
             .with_terminal(|t| t.primary_screen_app_active())
-            .unwrap_or(false);
+            .unwrap_or(false); // 终端锁不可用按“TUI 未激活”兜底（不进入历史视图）
         if active {
             let entering = self
                 .with_terminal(|t| {
@@ -179,7 +179,7 @@ impl Tab {
                     t.set_primary_history_view(true);
                     entering
                 })
-                .unwrap_or(false);
+                .unwrap_or(false); // 同上，按“未发生进入”兜底
             if entering {
                 self.reset_primary_history_refresh();
             }
@@ -292,7 +292,7 @@ impl Tab {
         // entry gate (sibling pane field) can be armed afterwards.
         let peek_was_active = self
             .with_terminal(|t| t.is_alt_screen_history_peek())
-            .unwrap_or(false);
+            .unwrap_or(false); // 终端锁不可用按“无 peek”兜底（退出门不误锁）
         let pane = self.active_mut();
         let changed = if let Some(mut terminal) = pane.lock_terminal() {
             // v1.10.6: history browsing is ACTIVE ONLY while the user is
@@ -380,7 +380,7 @@ impl Pane {
         // after the lock ends.
         let peek_was_active = self
             .with_terminal(|t| t.is_alt_screen_history_peek())
-            .unwrap_or(false);
+            .unwrap_or(false); // 终端锁不可用按“无 peek”兜底（同上）
         let changed = self
             .with_terminal(|terminal| {
                 let changed = terminal.primary_history_view();
@@ -389,10 +389,10 @@ impl Pane {
                 terminal.set_alt_screen_history_peek(false);
                 changed
             })
-            .unwrap_or(false);
-        // v1.10.21: arm the re-entry lockout only on a REAL exit (the flag
-        // was set) — an unconditional note_exit would lock out peek entry
-        // after every keystroke/snap, even with no peek.
+            .unwrap_or(false); // 锁不可用按“本就不在历史视图”兜底
+                               // v1.10.21: arm the re-entry lockout only on a REAL exit (the flag
+                               // was set) — an unconditional note_exit would lock out peek entry
+                               // after every keystroke/snap, even with no peek.
         if peek_was_active {
             self.alt_peek_gate.note_exit();
         }

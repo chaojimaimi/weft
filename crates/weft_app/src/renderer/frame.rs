@@ -192,7 +192,7 @@ impl crate::renderer::MetalRenderer {
         let diagnose_texts: Vec<&str> = self
             .block_diagnose_state
             .values()
-            .filter_map(|s| s.result.as_ref().and_then(|r| r.as_ref().ok()))
+            .filter_map(|s| s.result.as_ref().and_then(|r| r.as_ref().ok())) // Err 结果无文本可预热，过滤即语义
             .map(String::as_str)
             .collect();
         // Passed as partial borrows (`&mut self.atlas`, `&self.find_state`)
@@ -317,6 +317,7 @@ impl crate::renderer::MetalRenderer {
                 let start = background_vertices.len();
                 // v1.13.5 T16b: block panes append their (cache-gated)
                 // vertices directly into the legacy stream.
+                // 返回值是“本帧缓存是否重建”的观测 bool（测试用），非失败信息。
                 let _ = self.build_background_pane_content(
                     bg,
                     &mut background_vertices,

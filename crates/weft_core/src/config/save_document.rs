@@ -600,14 +600,14 @@ impl Config {
         // world-readable (a chmod after the rename would reopen a 0644
         // window on every save).
         if let Err(e) = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)) {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_file(&tmp); // best-effort: 原始错误已上抛，残留 .tmp 可接受
             return Err(ConfigSaveError::Io(e));
         }
         // Cleanup aligns with the export/import failure branches; the
         // post-chmod tmp is already 0600, so this is consistency, not
         // exposure control.
         if let Err(e) = std::fs::rename(&tmp, path) {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_file(&tmp); // best-effort: 原始错误已上抛，残留 .tmp 可接受
             return Err(ConfigSaveError::Io(e));
         }
         Ok(())

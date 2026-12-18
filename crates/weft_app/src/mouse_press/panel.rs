@@ -107,7 +107,7 @@ impl App {
                         .map(|(t, row)| {
                             t.elapsed() < std::time::Duration::from_millis(400) && row == clicked
                         })
-                        .unwrap_or(false);
+                        .unwrap_or(false); // 无历史点击即首击，非双击（既定默认）
                     self.panel.last_click = Some((now, clicked));
                     // v1.13.18 P3: `clicked` is a viewport row; the selection
                     // is list-space, so it maps to scroll_offset + clicked
@@ -139,7 +139,7 @@ impl App {
                         .sessions
                         .active()
                         .and_then(|tab| tab.with_terminal(|t| t.block_tracker().footer_exhausted()))
-                        .unwrap_or(false);
+                        .unwrap_or(false); // 无活动 tab 按“未穷尽”兜底（LoadOlder 自行处理空结果）
                     if exhausted {
                         return PressOutcome::Consumed;
                     }

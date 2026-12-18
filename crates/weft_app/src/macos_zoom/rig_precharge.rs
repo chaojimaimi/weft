@@ -483,7 +483,7 @@ pub(crate) fn pump(app: &mut App) {
 /// Stamp the completion instant (the zoom rig's anchor + release gate).
 /// Idempotent: whichever terminal path reaches it first wins.
 fn finish() {
-    let _ = DONE_AT.set(Instant::now());
+    let _ = DONE_AT.set(Instant::now()); // best-effort: init-once 幂等锚点，重复写入才失败（文档即语义）
 }
 
 /// Terminal failure: mark the state (stops further ticks) and release the

@@ -96,6 +96,7 @@ impl crate::App {
                     })
                 })
                 .unwrap_or(false)
+            // 无 tab/终端锁按“非 passthrough”兜底（空 tabs 语义，见上注释）
             {
                 return;
             }
@@ -299,6 +300,7 @@ impl crate::App {
             tracing::debug!("key forward ignored: no sessions");
             return;
         };
+        // 终端锁不可用时按经典光标键编码兜底（仅影响 app cursor 序列形态）。
         let app_cursor_keys = tab.with_terminal(|t| t.app_cursor_keys()).unwrap_or(false);
         {
             let ih = &mut tab.input_handler;

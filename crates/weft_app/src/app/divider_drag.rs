@@ -93,7 +93,7 @@ impl crate::App {
         self.interaction.divider_drag_last_apply = None;
         let final_applied = pending
             .map(|ratio| self.apply_divider_ratio(&drag, ratio))
-            .unwrap_or(false);
+            .unwrap_or(false); // 无待应用比例时按“未应用”兜底（早前已被应用）
         let icon = if let Some(d) = self.pane_divider_hit_test(x as f32, y as f32) {
             match d.axis {
                 crate::paint::pane_dividers::DividerAxis::Vertical => {

@@ -96,6 +96,7 @@ impl CompletionWorker {
         let cancel = CancelToken::new();
         self.active_cancel = Some(cancel.clone());
         let _ = self.request_tx.try_send(WorkerRequest {
+            // best-effort: bounded(1) 刚被排空，失败即 worker 线程已断（panic 已由 hook 记录）
             generation,
             pane_session_id: submit.pane_session_id,
             line: submit.line,
@@ -115,7 +116,7 @@ impl CompletionWorker {
     }
 
     pub(crate) fn try_recv(&self) -> Option<CompletionResult> {
-        self.result_rx.try_recv().ok()
+        self.result_rx.try_recv().ok() // None=当前无结果，轮询语义而非失败
     }
 
     pub(crate) fn current_generation(&self) -> u64 {
@@ -180,7 +181,7 @@ fn run_worker(
                         position,
                     };
                     let result = provider.complete(&completion_request, &cancel);
-                    let _ = filesystem_tx.send(result);
+                    let _ = filesystem_tx.send(result); // best-effort: 接收端是本作用域随后的 recv，失败即子线程早亡
                     filesystem_done.store(false, Ordering::SeqCst);
                 });
             if spawned.is_err() {
@@ -199,6 +200,7 @@ fn run_worker(
         }
         while stale_result_rx.try_recv().is_ok() {}
         let _ = result_tx.try_send(CompletionResult {
+            // best-effort: 结果槽满丢的是过期代次（generation 守卫本就忽略）
             generation: request.generation,
             pane_session_id: request.pane_session_id,
             line: request.line,

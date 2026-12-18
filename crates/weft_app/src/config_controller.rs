@@ -532,6 +532,7 @@ impl App {
                     config.window.width as f64,
                     config.window.height as f64,
                 );
+                // best-effort: 窗口缩放由 winit 异步回投 Resized 事件，Err 即窗口已撤。
                 let _ = window.request_inner_size(new_size);
             }
         }
@@ -548,7 +549,7 @@ impl App {
             self.ai_state = crate::ai::AiState::new_with_waker(
                 config.ai.clone(),
                 Some(std::sync::Arc::new(move || {
-                    let _ = proxy.send_event(crate::AppEvent::Wake);
+                    let _ = proxy.send_event(crate::AppEvent::Wake); // best-effort: 事件循环已撤时无需唤醒
                 })),
             );
             tracing::info!("ai_state rebuilt after config change");

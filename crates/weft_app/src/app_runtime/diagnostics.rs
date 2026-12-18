@@ -13,7 +13,7 @@ pub(crate) fn install_runtime_diagnostics() {
     // v1.4.0: honor RUST_LOG, default to `info`.
     let log_path = runtime_log_path(std::env::var_os("HOME").as_deref());
     if let Some(parent) = log_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = std::fs::create_dir_all(parent); // best-effort: tracing 未初始化无处记日志；失败由下方 open 失败走 stderr 回退
     }
     harden_log_files(
         &log_path,
@@ -49,8 +49,8 @@ pub(crate) fn install_runtime_diagnostics() {
         .with_timer(tracing_subscriber::fmt::time::LocalTime::rfc_3339())
         .with_env_filter(filter)
         .finish();
-    let _ = tracing::subscriber::set_global_default(subscriber);
-    // v1.10.4: session separator so multiple appended launches stay readable.
+    let _ = tracing::subscriber::set_global_default(subscriber); // best-effort: 重复初始化才失败，保留首个订阅者
+                                                                 // v1.10.4: session separator so multiple appended launches stay readable.
     tracing::info!(
         pid = std::process::id(),
         version = env!("CARGO_PKG_VERSION"),
@@ -68,7 +68,7 @@ fn setup_panic_hook(default_hook: Box<dyn Fn(&std::panic::PanicInfo<'_>) + Send 
     std::panic::set_hook(Box::new(move |info: &std::panic::PanicInfo<'_>| {
         let path = panic_log_path(std::env::var_os("HOME").as_deref());
         if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            let _ = std::fs::create_dir_all(parent); // best-effort: panic 处理器内无法安全记日志
         }
         // v1.10.4: append (not truncate) so multiple panics across launches
         // don't overwrite each other's backtrace — essential for dogfood.
@@ -76,6 +76,7 @@ fn setup_panic_hook(default_hook: Box<dyn Fn(&std::panic::PanicInfo<'_>) + Send 
         if let Ok(mut file) = weft_core::open_private_append(&path) {
             use std::io::Write;
             let _ = writeln!(
+                // best-effort: panic 处理器内无后续手段，失败只能放弃
                 file,
                 "\n=== Weft panic pid={} at {:?} ===\n{}\n{}",
                 std::process::id(),
@@ -160,8 +161,8 @@ pub(super) fn rotate_log_if_huge(log_path: &std::path::Path) {
         if meta.len() > WEFT_LOG_ROTATE_BYTES {
             let mut rotated = log_path.to_path_buf();
             rotated.set_extension("log.1");
-            let _ = std::fs::remove_file(&rotated);
-            let _ = std::fs::rename(log_path, &rotated)
+            let _ = std::fs::remove_file(&rotated); // best-effort: 失败由下方 rename 失败的 debug 日志暴露
+            let _ = std::fs::rename(log_path, &rotated) // 非丢弃：失败已由下方 map_err 记 debug
                 .map_err(|e| tracing::debug!(error = %e, "log rotate: rename failed"));
         }
     }
@@ -184,7 +185,7 @@ pub(super) fn remove_stale_rotated_log(log_path: &std::path::Path) {
         return; // unreadable stamp — keep the file
     };
     if rotated_log_is_stale(mtime, std::time::SystemTime::now()) {
-        let _ = std::fs::remove_file(&rotated)
+        let _ = std::fs::remove_file(&rotated) // 非丢弃：失败已由下方 map_err 记 debug
             .map_err(|e| tracing::debug!(error = %e, "stale log.1 removal failed"));
         return;
     }

@@ -58,7 +58,9 @@ impl App {
         // input. Direct PTY write per the OSC 52 read-reply precedent
         // (app/ui_events/osc52_read.rs): a closed/failing PTY only warns.
         if let Some(tab) = self.sessions.active_mut() {
-            if tab.with_terminal(|t| t.focus_reporting()).unwrap_or(false) {
+            if tab.with_terminal(|t| t.focus_reporting()).unwrap_or(false)
+            // 终端锁不可用按“未开 focus 报告”兜底
+            {
                 let bytes = weft_core::vt::focus_report(focused);
                 if let Some(pty) = tab.active_mut().pty.as_ref() {
                     if let Err(error) = pty.writer().write_sync(bytes) {

@@ -131,7 +131,7 @@ impl App {
                     .map(|(t, row)| {
                         t.elapsed() < std::time::Duration::from_millis(400) && row == clicked_idx
                     })
-                    .unwrap_or(false);
+                    .unwrap_or(false); // 无历史点击即首击，非双击（既定默认）
                 self.palette.last_click = Some((now, clicked_idx));
                 if is_double {
                     if let Some(entry) = self.palette.results.get(clicked_idx).cloned() {

@@ -36,7 +36,7 @@ use weft_core::pane_layout::PaneId;
 /// `None` = nothing to kill (never captured, or already taken).
 pub(crate) fn sigkill_captured_child(pane: &mut crate::pane::Pane) -> Option<Pid> {
     sigkill_captured_child_with(pane, |pid| {
-        let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
+        let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL); // best-effort: ESRCH（子进程已亡）属预期
     })
 }
 
@@ -100,6 +100,7 @@ impl Tab {
                 .panes
                 .get(&pane_id)
                 .and_then(|pane| pane.msg_rx.try_recv().ok())
+            // None=队列已空，drain 循环退出条件
             {
                 match msg {
                     AppMsg::AltFlipped {
@@ -151,7 +152,7 @@ impl Tab {
                 .panes
                 .get(&pane_id)
                 .map(|pane| pane.take_had_output())
-                .unwrap_or(false);
+                .unwrap_or(false); // 窗格已亡按“无输出”兜底
             let pane_processed = had_output || exit_status.is_some();
             pane_had_output.insert(pane_id, pane_processed);
             need_redraw |= pane_processed;
@@ -234,7 +235,7 @@ impl Tab {
         let mut survivor_ids: Vec<PaneId> = self.panes.keys().copied().collect();
         survivor_ids.sort_unstable();
         for pane_id in survivor_ids {
-            let pane_processed = pane_had_output.get(&pane_id).copied().unwrap_or(false);
+            let pane_processed = pane_had_output.get(&pane_id).copied().unwrap_or(false); // 记录缺失按“无输出”兜底
             let pane_exited = exited_panes.contains(&pane_id);
             let mut pane_drained: Vec<weft_core::blocks::Block> = Vec::new();
             let mut split_heads = 0usize;
@@ -244,7 +245,7 @@ impl Tab {
                 // v1.10.4: keypress bypass window — publish now (gated).
                 need_redraw |= if pane_processed && pane.primary_history_refresh.take_force() {
                     pane.with_terminal(|t| t.refresh_primary_history_snapshot_now())
-                        .unwrap_or(false)
+                        .unwrap_or(false) // 终端锁不可用按“未强刷”兜底（后续帧自会刷新）
                 } else {
                     pane.refresh_primary_history_snapshot(pane_processed)
                 };
@@ -385,7 +386,7 @@ impl Tab {
             // `set_active` is a deliberate no-op while zoomed (the zoomed
             // pane stays focused) and only errors on stale ids — `id` is a
             // survivor leaf.
-            let _ = self.split_tree.set_active(id);
+            let _ = self.split_tree.set_active(id); // best-effort: 仅有意 no-op（zoom）与 stale id 错误，见上注释
         }
         self.panes.remove(&pane_id);
         // §2.5: the per-pane storm record dies with the pane.

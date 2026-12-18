@@ -400,7 +400,7 @@ impl Terminal {
                             self.attrs = Default::default();
                             let exit_code = if params.len() > 2 {
                                 std::str::from_utf8(params[2])
-                                    .ok()
+                                    .ok() // 参数由自家 shell integration 产生，畸形时按 0 兜底
                                     .and_then(|s| s.parse::<i32>().ok())
                                     .unwrap_or(0)
                             } else {

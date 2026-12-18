@@ -86,7 +86,7 @@ impl SpawnRequest {
         // process cwd being unchanged or even readable later.
         let cwd_fallback = if cwd.is_none() {
             std::env::current_dir()
-                .ok()
+                .ok() // cwd 不可读时回退 None，仅标题回填缺省
                 .map(|path| path.to_string_lossy().into_owned())
         } else {
             None
@@ -205,6 +205,7 @@ pub(crate) fn dispatch_spawn_request(request: SpawnRequest, proxy: &EventLoopPro
                     // the module doc — dropping is the cleanup).
                     Ok(forked) => {
                         let _ = worker_proxy.send_event(AppEvent::SpawnCompleted {
+                            // best-effort: 事件循环已撤时 fd 随事件一起 drop（模块文档的清理路径）
                             pane_session_id,
                             forked,
                         });
@@ -216,6 +217,7 @@ pub(crate) fn dispatch_spawn_request(request: SpawnRequest, proxy: &EventLoopPro
                         // branch keeps a diagnostic tab instead of closing.
                         let resource_exhausted = fork_error_is_resource_exhausted(&error);
                         let _ = worker_proxy.send_event(AppEvent::SpawnFailed {
+                            // best-effort: 事件循环已撤时失败报告无处投递（app 退出中）
                             pane_session_id,
                             error: error.to_string(),
                             resource_exhausted,
@@ -228,6 +230,7 @@ pub(crate) fn dispatch_spawn_request(request: SpawnRequest, proxy: &EventLoopPro
                 tracing::error!(pane_session_id, %error, "fork worker panicked");
                 // v1.14.3 (T3): a panic is NOT a resource signal — false.
                 let _ = worker_proxy.send_event(AppEvent::SpawnFailed {
+                    // best-effort: 事件循环已撤时失败报告无处投递（app 退出中）
                     pane_session_id,
                     error,
                     resource_exhausted: false,
@@ -240,6 +243,7 @@ pub(crate) fn dispatch_spawn_request(request: SpawnRequest, proxy: &EventLoopPro
         // exhaustion; anything else = not.
         let resource_exhausted = worker_spawn_error_is_resource_exhausted(&error);
         let _ = proxy.send_event(AppEvent::SpawnFailed {
+            // best-effort: 事件循环已撤时失败报告无处投递（app 退出中）
             pane_session_id,
             error: error.to_string(),
             resource_exhausted,
@@ -403,7 +407,11 @@ impl Pane {
                 bytes = buffered.len(),
                 "flushing pending stdin after adopt"
             );
-            let _ = writer.write_sync_reported(&buffered);
+            // PTY 写失败意味着 fork 后的 master 已不可用——缓冲的按键会丢，
+            // 用户可感知，须记录（不改控制流）。
+            if let Err(err) = writer.write_sync_reported(&buffered) {
+                tracing::warn!(pane_session_id = self.pane_session_id, %err, "flushing pending stdin after adopt failed; buffered keys lost");
+            }
         }
         self.pty = Some(pty);
         self.writer = Some(writer);
@@ -445,7 +453,7 @@ impl App {
         let wake: crate::app::parse_worker::WakeFn = {
             let proxy = self.proxy.clone();
             Box::new(move || {
-                let _ = proxy.send_event(AppEvent::Wake);
+                let _ = proxy.send_event(AppEvent::Wake); // best-effort: 事件循环已撤时无需唤醒
             })
         };
         if !pane.install_spawned_pty(forked, wake) {

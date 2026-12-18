@@ -320,7 +320,7 @@ impl crate::App {
             .and_then(|t| {
                 t.with_terminal(|t| t.effective_input_mode() == weft_core::input::InputMode::Editor)
             })
-            .unwrap_or(false);
+            .unwrap_or(false); // tab 已关时按非编辑器模式兜底（toast 判定仅影响提示）
         self.apply_paste_text(tab, text);
         if paste_toast_eligible(text.len(), text.chars().count(), threshold_kib, editor_mode) {
             // v1.20.22 (P1-7): the paste toast announces (toast body only —
@@ -368,7 +368,7 @@ impl crate::App {
                 .sessions
                 .tab(tab)
                 .and_then(|t| t.with_terminal(|t| t.bracketed_paste))
-                .unwrap_or(false);
+                .unwrap_or(false); // tab 已关时按非 bracketed 粘贴兜底（下方 tab_mut 同样跳过）
             let bytes = encode_paste(text, bracketed);
             if let Some(session) = self.sessions.tab_mut(tab) {
                 // v1.11.7 (PLAN_v1117 §三 M2.1, D-c): paste is real user input

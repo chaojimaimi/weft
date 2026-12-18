@@ -163,7 +163,7 @@ static MENU_PROXY: OnceLock<EventLoopProxy<AppEvent>> = OnceLock::new();
 /// (which runs on the main thread, after winit installs its default menu).
 /// Replaces winit's default menu with weft's full 6-menu bar.
 pub fn install(mtm: MainThreadMarker, proxy: EventLoopProxy<AppEvent>) {
-    let _ = MENU_PROXY.set(proxy);
+    let _ = MENU_PROXY.set(proxy); // best-effort: init-once，重复安装才失败
 
     let app = NSApplication::sharedApplication(mtm);
     let target = WeftMenuTarget::new(mtm);
@@ -420,6 +420,7 @@ fn build_app_menu(mtm: MainThreadMarker, target: &WeftMenuTarget) -> Retained<NS
     // Register the Services submenu so macOS populates it with services.
     let app = NSApplication::sharedApplication(mtm);
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        // best-effort: panic 仅丢 Services 子菜单（装饰性 UI），无日志分支必要。
         app.setServicesMenu(Some(&services_menu));
     }));
     menu

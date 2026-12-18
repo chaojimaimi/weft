@@ -266,8 +266,8 @@ impl App {
         // terminal input, or NsResize when hovering the scrollbar.
         let mouse_reporting_active = modes
             .map(|(mp, _)| mp != MouseProtocol::Off)
-            .unwrap_or(false);
-        // Update popup drag if active (clone to avoid borrow conflict).
+            .unwrap_or(false); // 无终端锁按“程序未抓鼠标”兜底（指针走终端输入路径）
+                               // Update popup drag if active (clone to avoid borrow conflict).
         if let Some(drag) = self.interaction.drag_state.clone() {
             self.update_popup_drag(x, y, &drag);
             return;

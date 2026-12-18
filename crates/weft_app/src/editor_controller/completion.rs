@@ -77,7 +77,13 @@ impl App {
             .palette
             .store
             .as_ref()
-            .and_then(|store| store.list().ok())
+            .and_then(|store| {
+                // 持久化读失败静默降级为“无 workflow 候选”，记 debug 留痕（不改控制流）。
+                store
+                    .list()
+                    .map_err(|err| tracing::debug!(?err, "workflow store list failed"))
+                    .ok()
+            })
             .unwrap_or_default()
             .into_iter()
             .filter_map(|workflow| {

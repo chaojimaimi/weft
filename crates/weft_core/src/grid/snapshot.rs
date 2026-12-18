@@ -196,7 +196,7 @@ impl Grid {
             // Grid doesn't own a HyperlinkRegistry — the Terminal does. We
             // pass the resolver in from the caller (document_snapshot_with_url_resolver)
             // or fall back to None here (no links captured).
-            let _ = id;
+            let _ = id; // 占位参数：此快照路径不带链接注册表
             None
         };
         let (text, styled, _) = self.document_snapshot_with_url_resolver(
@@ -233,7 +233,7 @@ impl Grid {
         let cursor_row = self.cursor.row;
         let scrollback = (scrollback_start..self.scrollback.len()).filter_map(|index| {
             scrollback_owned
-                .is_none_or(|owned| owned.get(index).copied().unwrap_or(false))
+                .is_none_or(|owned| owned.get(index).copied().unwrap_or(false)) // 掩码越界按 false 兜底（非本 pane 所有）
                 .then(|| self.scrollback.get(index))
                 .flatten()
         });
@@ -248,6 +248,7 @@ impl Grid {
             .enumerate()
             .skip(viewport_start.min(self.num_rows))
             .filter(|(index, _)| {
+                // 掩码越界按 false 兜底（非本 pane 所有）。
                 viewport_owned.is_none_or(|owned| owned.get(*index).copied().unwrap_or(false))
             })
             .collect();
@@ -261,6 +262,7 @@ impl Grid {
         // scrollback rows between `document_start` and the viewport origin —
         // the caret/preedit then landed N rows above the real input row.
         let cursor_row_excluded =
+            // 掩码越界按 false 兜底：视光标行不属于本 pane，从快照排除。
             !viewport_owned.is_none_or(|owned| owned.get(cursor_row).copied().unwrap_or(false));
         let scrollback_tagged = scrollback.map(|row| (false, row));
         let viewport_tagged = viewport_indexed

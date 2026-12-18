@@ -414,7 +414,7 @@ impl BlockStore {
     /// the persistent truth) and the next window retries idempotently. A
     /// VACUUM that turns busy after the probe follows the same path.
     fn migrate_to_incremental_vacuum(&mut self) {
-        let _ = self
+        let _ = self // best-effort: PRAGMA 在有效连接上不会失败；失败也只是沿用旧超时
             .conn
             .busy_timeout(Duration::from_millis(PRUNE_PROBE_TIMEOUT_MS));
         // Scoped so the probe Transaction drops before the next conn use.
@@ -427,7 +427,7 @@ impl BlockStore {
                 Err(_) => false,
             }
         };
-        let _ = self
+        let _ = self // best-effort: 同上——失败仅影响本轮超时预算，语义由 flag 兜底
             .conn
             .busy_timeout(Duration::from_millis(PRUNE_BUSY_TIMEOUT_MS));
         if !probe_ok {

@@ -286,20 +286,20 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<PathBuf, std::io::Error
         // Best-effort cleanup so a failed write doesn't leave a partial
         // `.tmp` behind. Ignore the remove error — the original write
         // failure is the one we want to surface.
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp); // best-effort: 原始错误已上抛，残留 .tmp 可接受
         return Err(e);
     }
     // VULN-008: chmod BEFORE the rename — rename(2) keeps the tmp inode's
     // permissions, so a 0600 tmp makes the 0644 window zero-length. Kept as
     // the fallback for stale tmp files created by older versions.
     if let Err(e) = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)) {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp); // best-effort: 原始错误已上抛，残留 .tmp 可接受
         return Err(e);
     }
     // Cleanup mirrors the failure branches above; the post-chmod tmp is
     // already 0600, so this is consistency, not exposure control.
     if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp); // best-effort: 原始错误已上抛，残留 .tmp 可接受
         return Err(e);
     }
     Ok(path.to_path_buf())

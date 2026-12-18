@@ -61,7 +61,7 @@ impl crate::App {
             self.sessions
                 .active()
                 .and_then(|tab| tab.with_terminal(|t| t.synchronized_output()))
-                .unwrap_or(false),
+                .unwrap_or(false), // 无活动 tab 按“非同步输出”兜底（不抑制重绘）
             crate::input_router::route_session_input(!self.sessions.is_empty()),
         ) {
             // WHY (v1.11.10 M-B/D-j): synchronized output deliberately
@@ -119,7 +119,7 @@ impl crate::App {
                         )
                     })
                 })
-                .unwrap_or(false)
+                .unwrap_or(false) // 无活动 tab 按“不吸附底部”兜底
                 && matches!(
                     self.sessions.active().map(|tab| tab.block_scroll_anchor()),
                     Some(crate::tab::BlockScrollAnchor::FollowBottom)

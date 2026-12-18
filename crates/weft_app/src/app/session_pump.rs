@@ -62,7 +62,10 @@ impl App {
             // and is flushed to the PTY at adoption.
             match tab.writer.as_ref() {
                 Some(writer) => {
-                    let _ = writer.write_sync(cmd.as_bytes());
+                    // PTY 写失败仅丢横幅（装饰性），debug 记录即可。
+                    if let Err(error) = writer.write_sync(cmd.as_bytes()) {
+                        tracing::debug!(%error, "welcome banner PTY write failed");
+                    }
                 }
                 None => {
                     tab.active_mut().buffer_pending_stdin(cmd.as_bytes());

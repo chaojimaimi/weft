@@ -161,6 +161,7 @@ pub fn encode_passthrough_key(
 /// insertion from third-party IMEs race with the application's EventGate.
 pub fn discard_marked_text(window: &Window) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        // best-effort: panic 由下方 map_err 记 warn
         use objc2::msg_send;
 
         let raw = match window.window_handle() {
@@ -181,7 +182,7 @@ pub fn discard_marked_text(window: &Window) {
         // `unmarkText` clears winit's own marked_text/ImeState as well as the
         // native context, matching WarpHostView's two-layer reset. Keep the
         // raw message inside catch_unwind per the project's objc2 discipline.
-        let _: () = msg_send![&*view, unmarkText];
+        let _: () = msg_send![&*view, unmarkText]; // best-effort: void 返回绑定，panic 由外层 catch_unwind 记 warn
     }))
     .map_err(|_| tracing::warn!("objc bridge panicked (IME discard_marked_text)"));
 }

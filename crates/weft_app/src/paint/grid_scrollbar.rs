@@ -63,7 +63,7 @@ pub(crate) fn push_grid_scrollbar(
     radius: f32,
 ) {
     // V-A 选型：轨道不画，只推 thumb 圆角 rect。
-    let _ = track;
+    let _ = track; // 占位绑定：轨道按 V-A 选型不绘制（见上注释），参数保留以稳定签名
     crate::paint::primitives::push_rounded_rect(vertices, thumb, radius, color, bg_uv);
 }
 

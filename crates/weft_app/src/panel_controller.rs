@@ -81,7 +81,7 @@ impl App {
         self.sessions
             .active()
             .and_then(|tab| tab.with_terminal(|t| !t.block_tracker().blocks().is_empty()))
-            .unwrap_or(false)
+            .unwrap_or(false) // 无活动 tab 时按“无内容”兜底（footer 隐藏）
     }
 
     /// Keep the selection inside the filtered list. v1.13.18 P3:
@@ -270,7 +270,7 @@ impl App {
                             .iter()
                             .any(|block| block.id == block_id)
                     })
-                    .unwrap_or(false)
+                    .unwrap_or(false) // 终端锁不可用按“块不在此窗格”兜底
                     .then_some((tab_index, pane_id))
                 })
             });

@@ -182,7 +182,7 @@ pub(crate) fn assemble_completed_rows<'a, 'b>(
             .get(&b.id)
             .and_then(|ds| ds.result.as_ref())
             .map(|r| r.is_err())
-            .unwrap_or(false);
+            .unwrap_or(false); // 无诊断记录按“无错误”兜底（不渲染错误标记）
 
         // Block height without expanding lines; L2 tables are O(1) reads.
         // M5-b: hint/output rows read straight off the L2 width table — the

@@ -241,7 +241,7 @@ impl Pty {
                 // v1.0: chdir to the requested cwd before exec so the shell
                 // starts in the right directory without a `cd` command.
                 if let Some(c) = cwd {
-                    let _ = unistd::chdir(c);
+                    let _ = unistd::chdir(c); // best-effort: fork 子进程无法安全记日志，失败仅影响起始目录
                 }
                 let argv: Vec<&std::ffi::CStr> = argv_cstrs.iter().map(|c| c.as_c_str()).collect();
                 // argv_cstrs[0] is both the exec program argument and
@@ -250,13 +250,13 @@ impl Pty {
                 let prog: &std::ffi::CStr = argv_cstrs[0].as_c_str();
                 if env_cstrings.is_empty() {
                     // No overrides: inherit env, search PATH (preserves prior behavior).
-                    let _ = unistd::execvp(prog, &argv);
+                    let _ = unistd::execvp(prog, &argv); // best-effort: 失败落入下方 _exit(127)，子进程立即终止
                 } else {
                     // Explicit env. execve does not search PATH, so `program`
                     // must be absolute — true for shells from $SHELL.
                     let envp: Vec<&std::ffi::CStr> =
                         env_cstrings.iter().map(|c| c.as_c_str()).collect();
-                    let _ = unistd::execve(prog, &argv, &envp);
+                    let _ = unistd::execve(prog, &argv, &envp); // best-effort: 失败落入下方 _exit(127)，子进程立即终止
                 }
                 // exec only returns on error — terminate the child at once.
                 // v1.20.12 (round-0 R0-7): `_exit`, not `std::process::exit`:
@@ -443,7 +443,7 @@ impl ForkedPty {
                     "reader task cancelled".to_string()
                 };
                 tracing::error!(error = %msg, "pty reader task failed; emitting synthetic Exit");
-                let _ = tx.send(PtyEvent::Exit(Err(msg))).await;
+                let _ = tx.send(PtyEvent::Exit(Err(msg))).await; // best-effort: 接收端已随 pane 关闭
             }
         });
 
@@ -469,7 +469,7 @@ fn inject_flush_marker(master: &OwnedFd, event_tx: &mpsc::Sender<PtyEvent>) {
     unsafe {
         nix::libc::tcflush(master.as_raw_fd(), nix::libc::TCIFLUSH);
     }
-    let _ = event_tx.try_send(PtyEvent::Flush);
+    let _ = event_tx.try_send(PtyEvent::Flush); // best-effort: 满通道按上方文档降级为仅 tcflush
 }
 
 /// Monotonic milliseconds since process start (v1.11.2 X2 wake throttle).
@@ -552,7 +552,7 @@ fn panic_exit_reason(payload: Box<dyn std::any::Any + Send>) -> String {
 impl Drop for Pty {
     fn drop(&mut self) {
         // Best-effort: send SIGHUP to child when PTY is dropped.
-        let _ = signal::kill(self.child_pid, Signal::SIGHUP);
+        let _ = signal::kill(self.child_pid, Signal::SIGHUP); // best-effort: ESRCH（子进程已退出）属预期
     }
 }
 

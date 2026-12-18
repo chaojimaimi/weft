@@ -197,7 +197,7 @@ fn start_updater_once() {
     let controller: &AnyObject = unsafe { &*(raw as *const AnyObject) };
     let outcome = unsafe {
         catch(std::panic::AssertUnwindSafe(|| {
-            let _: () = msg_send![controller, startUpdater];
+            let _: () = msg_send![controller, startUpdater]; // best-effort: void 返回绑定，异常由下方 match 记 warn
         }))
     };
     match outcome {
@@ -227,8 +227,8 @@ fn apply_tier_properties(tier: UpdateCheckTier) {
             || -> Result<(bool, f64, bool), String> {
                 let updater: *mut AnyObject = msg_send![controller, updater];
                 let updater: &AnyObject = updater.as_ref().ok_or("updater getter returned nil")?;
-                let _: () = msg_send![updater, setAutomaticallyChecksForUpdates: auto_checks];
-                let _: () = msg_send![updater, setUpdateCheckInterval: interval];
+                let _: () = msg_send![updater, setAutomaticallyChecksForUpdates: auto_checks]; // best-effort: void 返回绑定，异常由外层 match 记 warn
+                let _: () = msg_send![updater, setUpdateCheckInterval: interval]; // best-effort: 同上（真实生效值由下方读回校验）
                 let read_checks: bool = msg_send![updater, automaticallyChecksForUpdates];
                 let read_interval: f64 = msg_send![updater, updateCheckInterval];
                 let can_check: bool = msg_send![updater, canCheckForUpdates];
@@ -267,7 +267,7 @@ fn dispatch_check() {
         catch(std::panic::AssertUnwindSafe(|| -> Result<(), String> {
             let updater: *mut AnyObject = msg_send![controller, updater];
             let updater: &AnyObject = updater.as_ref().ok_or("updater getter returned nil")?;
-            let _: () = msg_send![updater, checkForUpdates];
+            let _: () = msg_send![updater, checkForUpdates]; // best-effort: void 返回绑定，异常由下方 match 记 warn
             Ok(())
         }))
     };

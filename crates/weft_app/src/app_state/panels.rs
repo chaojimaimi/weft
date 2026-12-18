@@ -250,7 +250,7 @@ pub struct FindState {
 impl FindState {
     pub fn new(proxy: winit::event_loop::EventLoopProxy<crate::AppEvent>) -> Self {
         Self::new_with_waker(Arc::new(move || {
-            let _ = proxy.send_event(crate::AppEvent::Wake);
+            let _ = proxy.send_event(crate::AppEvent::Wake); // best-effort: 事件循环已撤时无需唤醒
         }))
     }
 

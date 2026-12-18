@@ -79,6 +79,7 @@ impl PaletteSearchWorker {
                 Err(error) => (Vec::new(), Some(error.to_string())),
             };
             let _ = result_tx.send(PaletteSearchResult {
+                // best-effort: 接收端随应用退出销毁
                 generation: req.generation,
                 hits,
                 error,
@@ -109,8 +110,8 @@ impl PaletteSearchWorker {
             Err(crossbeam_channel::TrySendError::Full(pending)) => {
                 // Replace the single queued (not yet running) query. The UI
                 // is the only submitter, so one drain+retry is sufficient.
-                let _ = self.query_rx.try_recv();
-                let _ = self.query_tx.try_send(pending);
+                let _ = self.query_rx.try_recv(); // best-effort: 排空失败即队列已空
+                let _ = self.query_tx.try_send(pending); // best-effort: 断连=worker 已亡（下方 Disconnected 分支同语义）
             }
             Err(crossbeam_channel::TrySendError::Disconnected(_)) => {}
         }
@@ -124,7 +125,7 @@ impl PaletteSearchWorker {
 
     /// Try to receive a search result. Non-blocking.
     pub(crate) fn try_recv_result(&self) -> Option<PaletteSearchResult> {
-        self.result_rx.try_recv().ok()
+        self.result_rx.try_recv().ok() // None=当前无结果，轮询语义而非失败
     }
 
     /// Invalidate any in-flight query by bumping the generation.
@@ -244,7 +245,7 @@ pub(crate) fn upsert_workspace_document(
 ) -> rusqlite::Result<()> {
     let updated_ms = std::fs::metadata(path)
         .and_then(|metadata| metadata.modified())
-        .ok()
+        .ok() // mtime 不可得 → 下方 now_ms 兜底
         .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or_else(weft_core::search::SearchDocument::now_ms);
@@ -273,7 +274,7 @@ pub(crate) fn spawn_worker(
     proxy: winit::event_loop::EventLoopProxy<crate::AppEvent>,
 ) -> Option<PaletteSearchWorker> {
     let waker: SearchWaker = Arc::new(move || {
-        let _ = proxy.send_event(crate::AppEvent::Wake);
+        let _ = proxy.send_event(crate::AppEvent::Wake); // best-effort: EventLoopClosed 即循环已撤
     });
     PaletteSearchWorker::spawn(db_path, waker)
 }

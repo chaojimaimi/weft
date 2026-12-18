@@ -109,7 +109,7 @@ impl SearchIndex {
             .is_ok();
         if ok {
             // Clean up the probe table.
-            let _ = conn.execute("DROP TABLE IF EXISTS __fts5_probe;", []);
+            let _ = conn.execute("DROP TABLE IF EXISTS __fts5_probe;", []); // best-effort: 探针表清理，失败仅遗留一张空表
         }
         ok
     }

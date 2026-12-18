@@ -143,7 +143,7 @@ impl crate::App {
                     terminal.effective_input_mode() == weft_core::input::InputMode::Editor
                 })
             })
-            .unwrap_or(false);
+            .unwrap_or(false); // 无活动 tab/终端锁时按非编辑器兜底
         resolve_focus_id(
             self.note_editor.interactive(),
             self.palette.interactive(),
@@ -155,7 +155,7 @@ impl crate::App {
             self.sessions
                 .active()
                 .and_then(|tab| tab.with_terminal(|t| t.editor().is_completing()))
-                .unwrap_or(false),
+                .unwrap_or(false), // 无活动 tab 时按“补全未打开”兜底
             active_tab,
         )
     }

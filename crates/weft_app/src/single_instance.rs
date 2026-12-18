@@ -62,7 +62,7 @@ pub(crate) fn ensure_single_instance_or_exit() {
         tracing::debug!("single-instance: no cache dir, gate skipped");
         return;
     };
-    let _ = std::fs::create_dir_all(&cache_dir);
+    let _ = std::fs::create_dir_all(&cache_dir); // best-effort: 失败由下方 lock 文件 open 失败分支记 debug 后跳过
     let lock_path = cache_dir.join("single-instance.lock");
     // Create+write without truncate: the file's CONTENT is never read —
     // only the advisory flock on it matters.

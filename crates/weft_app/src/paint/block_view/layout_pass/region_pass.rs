@@ -84,7 +84,7 @@ pub(super) fn compute_region_layout_pass<'a, 'b>(
     let cursor_dist = segment.cursor_dist;
     // Segment totals are consumed by block_scroll_metrics through its own
     // snapshot read (P1-8), not through the pass output.
-    let _ = (segment.total_display_rows, segment.total_logical_rows);
+    let _ = (segment.total_display_rows, segment.total_logical_rows); // 占位绑定：totals 由 block_scroll_metrics 自行读取（见上注释）
 
     // v1.19.2 (PLAN_v1192 §1.1b): the finished-blocks loop — byte-identical
     // to the capture track's — now lives in the shared

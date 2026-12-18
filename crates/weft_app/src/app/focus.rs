@@ -247,7 +247,7 @@ impl crate::App {
             self.sessions
                 .tab(active_tab)
                 .and_then(|tab| tab.with_terminal(|t| t.editor().is_completing()))
-                .unwrap_or(false),
+                .unwrap_or(false), // 无活动 tab 时按“补全未打开”兜底
             active_tab,
         )
     }

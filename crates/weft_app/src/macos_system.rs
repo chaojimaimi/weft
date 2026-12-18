@@ -137,10 +137,11 @@ pub(super) fn clipboard_copy(text: &str) {
         // clearContents returns NSInteger (objc2 verifies the return type code
         // against the method signature at runtime in debug, so this must be
         // `isize` = 'q', not `()`).
-        let _: isize = msg_send![pasteboard, clearContents];
-        // `setString:forType:` returns BOOL (arm64 macOS: `_Bool` = type code
-        // 'B', matching Rust `bool`); we ignore it.
+        let _: isize = msg_send![pasteboard, clearContents]; // best-effort: 剪贴板清空失败罕见且无恢复手段
+                                                             // `setString:forType:` returns BOOL (arm64 macOS: `_Bool` = type code
+                                                             // 'B', matching Rust `bool`); we ignore it.
         let _: bool = msg_send![pasteboard, setString: value_ns forType: type_ns];
+        // best-effort: 剪贴板写入失败仅影响本次复制
     })
 }
 
@@ -177,7 +178,7 @@ pub(super) fn clipboard_paste() -> Option<String> {
 
         std::ffi::CStr::from_ptr(c_str)
             .to_str()
-            .ok()
+            .ok() // 非 UTF-8 剪贴板内容 → None，调用方按“无可粘贴文本”处理
             .map(|s| s.to_owned())
     })
 }
@@ -275,7 +276,7 @@ pub(super) fn load_window_icon() -> Option<winit::window::Icon> {
     let img = image::load_from_memory(png_bytes).ok()?;
     let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
-    winit::window::Icon::from_rgba(rgba.into_raw(), w, h).ok()
+    winit::window::Icon::from_rgba(rgba.into_raw(), w, h).ok() // 内置资产解码失败 → None → 系统默认图标
 }
 
 /// High-resolution PNG bytes used for runtime Dock variants.
@@ -335,7 +336,7 @@ pub(super) unsafe fn set_dock_icon(variant: weft_core::config::LogoVariant) {
     guarded_unwind("set_dock_icon", (), || unsafe {
         let app = NSApplication::sharedApplication(mtm);
         if std::env::current_exe()
-            .ok()
+            .ok() // exe 路径不可得 → 走下方非 bundle 运行时图标路径
             .is_some_and(|path| should_use_bundle_dock_icon(variant, &path))
         {
             // `None` restores CFBundleIconFile. The bundled ICNS contains

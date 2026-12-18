@@ -467,7 +467,7 @@ fn dump_direct_tree(app: &App, errors: &mut Vec<String>) -> Value {
         errors.push("direct tree: no winit window".into());
         return Value::Null;
     };
-    let raw = window.window_handle().ok().map(|handle| handle.as_raw());
+    let raw = window.window_handle().ok().map(|handle| handle.as_raw()); // None 由下方 let-else 记入 errors（探针自报）
     let Some(winit::raw_window_handle::RawWindowHandle::AppKit(appkit)) = raw else {
         errors.push("direct tree: not an AppKit window handle".into());
         return Value::Null;

@@ -79,6 +79,7 @@ impl Grid {
         if viewport_row >= self.num_rows {
             return None;
         }
+        // 掩码越界按 false 兜底（非本 pane 所有）。
         if !viewport_owned.is_none_or(|owned| owned.get(viewport_row).copied().unwrap_or(false)) {
             return None;
         }
@@ -91,7 +92,7 @@ impl Grid {
         // replay (it walks every retained row per drag-anchor query).
         for index in scrollback_start..self.scrollback.len() {
             if !scrollback_owned.is_none_or(|owned| owned.get(index).copied().unwrap_or(false)) {
-                continue;
+                continue; // 掩码越界按 false 兜底（非本 pane 所有）
             }
             let Some(row_len) = self.scrollback.row_snapshot_text_len(index) else {
                 break;
@@ -107,7 +108,7 @@ impl Grid {
             // Intermediate viewport rows are filtered by the ownership mask
             // exactly like the snapshot builder's `filter` before the walk.
             if !viewport_owned.is_none_or(|owned| owned.get(index).copied().unwrap_or(false)) {
-                continue;
+                continue; // 掩码越界按 false 兜底（非本 pane 所有）
             }
             let row = self.viewport.get(index)?;
             let line = walk_snapshot_row(&mut state, row, self.num_cols);

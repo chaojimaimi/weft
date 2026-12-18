@@ -198,8 +198,8 @@ fn apply_appearance(handles: &GlassHandles, is_dark: bool) {
             tracing::warn!("appearanceNamed returned nil; glass appearance stale");
             return;
         };
-        let _: () = msg_send![&*handles.glass, setAppearance: &*appearance];
-        let _: () = msg_send![&*handles.overlay, setAppearance: &*appearance];
+        let _: () = msg_send![&*handles.glass, setAppearance: &*appearance]; // best-effort: void 返回绑定，ObjC 异常由外层 catch_unwind 记 warn
+        let _: () = msg_send![&*handles.overlay, setAppearance: &*appearance]; // best-effort: 同上
     }));
     if result.is_err() {
         tracing::warn!("glass appearance msg_send panicked; appearance left stale");
@@ -308,11 +308,11 @@ fn apply_tier_radius(handles: &GlassHandles, radius: f64) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         let glass_layer: *mut objc2::runtime::AnyObject = msg_send![&*handles.glass, layer];
         if !glass_layer.is_null() {
-            let _: () = msg_send![glass_layer, setCornerRadius: radius];
+            let _: () = msg_send![glass_layer, setCornerRadius: radius]; // best-effort: void 返回绑定，ObjC 异常由外层 catch_unwind 记 warn
         }
         let overlay_layer: *mut objc2::runtime::AnyObject =
             (&*handles.overlay_layer) as *const _ as *mut objc2::runtime::AnyObject;
-        let _: () = msg_send![overlay_layer, setCornerRadius: radius];
+        let _: () = msg_send![overlay_layer, setCornerRadius: radius]; // best-effort: 同上
     }));
     if result.is_err() {
         tracing::warn!("glass tier radius msg_send panicked; corner radius left stale");
@@ -400,8 +400,8 @@ pub(crate) fn install_glass(
         glass.setWantsLayer(true);
         let glass_layer: *mut objc2::runtime::AnyObject = msg_send![&*glass, layer];
         if !glass_layer.is_null() {
-            let _: () = msg_send![glass_layer, setCornerRadius: POPUP_GLASS_RADIUS_PT];
-            let _: () = msg_send![glass_layer, setMasksToBounds: true];
+            let _: () = msg_send![glass_layer, setCornerRadius: POPUP_GLASS_RADIUS_PT]; // best-effort: void 返回绑定，安装期由外层 catch_unwind 兜底
+            let _: () = msg_send![glass_layer, setMasksToBounds: true]; // best-effort: 同上
         }
 
         // ── overlay 内容 view + CAMetalLayer #2 ──
@@ -421,15 +421,15 @@ pub(crate) fn install_glass(
         overlay.setWantsLayer(true);
         let layer_ptr: *mut objc2::runtime::AnyObject =
             (&*overlay_layer) as *const _ as *mut objc2::runtime::AnyObject;
-        let _: () = msg_send![&*overlay, setLayer: layer_ptr];
-        // v1.20.20 D2（主代理亲审补齐，方案 §2）：#2 层同样圆角裁剪——
-        // 内容圆角与玻璃一致（分档初值 = popup 12pt；tier 变化由
-        // sync_glass → apply_tier_radius 两层同步校正）。masksToBounds
-        // 只在安装时设一次（不随 tier 变化）。
+        let _: () = msg_send![&*overlay, setLayer: layer_ptr]; // best-effort: void 返回绑定，安装期由外层 catch_unwind 兜底
+                                                               // v1.20.20 D2（主代理亲审补齐，方案 §2）：#2 层同样圆角裁剪——
+                                                               // 内容圆角与玻璃一致（分档初值 = popup 12pt；tier 变化由
+                                                               // sync_glass → apply_tier_radius 两层同步校正）。masksToBounds
+                                                               // 只在安装时设一次（不随 tier 变化）。
         let overlay_layer_ptr: *mut objc2::runtime::AnyObject =
             (&*overlay_layer) as *const _ as *mut objc2::runtime::AnyObject;
-        let _: () = msg_send![overlay_layer_ptr, setCornerRadius: POPUP_GLASS_RADIUS_PT];
-        let _: () = msg_send![overlay_layer_ptr, setMasksToBounds: true];
+        let _: () = msg_send![overlay_layer_ptr, setCornerRadius: POPUP_GLASS_RADIUS_PT]; // best-effort: void 返回绑定，安装期由外层 catch_unwind 兜底
+        let _: () = msg_send![overlay_layer_ptr, setMasksToBounds: true]; // best-effort: 同上
         overlay.setHidden(true);
 
         // Sibling 序：glass 先、overlay 后 → overlay 在玻璃之上；都晚于

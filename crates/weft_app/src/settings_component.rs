@@ -573,7 +573,7 @@ pub(crate) fn build_settings_scene_with_labels(
     }
 
     // Suppress unused-variable warning for box_x0 (kept for clarity).
-    let _ = box_x0;
+    let _ = box_x0; // 占位绑定：对称遍历保留左界变量（见上注释）
 
     scene
 }

@@ -82,7 +82,7 @@ impl<'a> Grapheme<'a> {
             None => CharOrStr::Char(cell.character),
         };
         let utf8_bytes = u16::try_from(content.len_utf8())
-            .ok()
+            .ok() // 非丢弃：链尾 expect 断言长度合法
             .and_then(NonZeroU16::new)
             .expect("grapheme length must be 1..=u16::MAX bytes");
         Grapheme {

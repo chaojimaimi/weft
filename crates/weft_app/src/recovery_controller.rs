@@ -158,6 +158,7 @@ impl RecoveryController {
 
                 // Consume the marker (if any — shouldn't exist here, but
                 // clean up just in case).
+                // best-effort: 残留 marker 不影响本轮判定，也无需日志（上方分支已定案）。
                 let _ = self.paths.remove_clean_marker();
 
                 info!(
@@ -169,15 +170,18 @@ impl RecoveryController {
             }
             Err(RecoveryError::Io(_)) => {
                 // No snapshot file — fresh start.
-                let _ = self.paths.remove_clean_marker();
+                let _ = self.paths.remove_clean_marker(); // best-effort: 同上，残留 marker 无判定影响
                 StartupRecovery::NoSnapshot
             }
             Err(e) => {
                 // Corrupt snapshot — try .bak, already handled by load().
                 // If we get here, both main and .bak are unreadable.
                 warn!(error = %e, "recovery snapshot is corrupt, deleting");
-                let _ = self.paths.delete_snapshot();
-                let _ = self.paths.remove_clean_marker();
+                if let Err(e) = self.paths.delete_snapshot() {
+                    // 同文件 :153 的既定模式：删除失败留痕（损坏快照下次启动重试）。
+                    warn!(error = %e, "failed to delete corrupt recovery snapshot");
+                }
+                let _ = self.paths.remove_clean_marker(); // best-effort: 同上，残留 marker 无判定影响
                 StartupRecovery::NoSnapshot
             }
         }
@@ -318,7 +322,7 @@ impl RecoveryController {
                     rollback_failed.store(true, Ordering::Release);
                     warn!(error = %e, "failed to spawn weft-recovery-writer");
                 })
-                .ok();
+                .ok(); // 非丢弃：spawn 失败已由上方 unwrap_or_else 的 warn 处理
 
             info!(
                 failures = failure_count.load(Ordering::Acquire),

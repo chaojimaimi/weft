@@ -273,7 +273,7 @@ impl MetalRenderer {
             use objc2::msg_send;
             let layer_ptr: *mut objc2::runtime::AnyObject =
                 (&*self.layer) as *const _ as *mut objc2::runtime::AnyObject;
-            let _: () = msg_send![layer_ptr, setContentsScale: scale];
+            let _: () = msg_send![layer_ptr, setContentsScale: scale]; // best-effort: void 返回绑定，panic 由下方 unwrap_or_else 记 error
         }))
         .unwrap_or_else(|_| {
             // VULN-005: never silent — an ObjC assertion here means the
@@ -543,7 +543,7 @@ impl MetalRenderer {
         for ch in text.chars().chain(std::iter::once('…')) {
             let _ = self
                 .atlas
-                .get_or_rasterize(ch, crate::glyph::GlyphStyle::REGULAR);
+                .get_or_rasterize(ch, crate::glyph::GlyphStyle::REGULAR); // best-effort: 光栅化失败仅缺该字形（上方文档语义）
         }
     }
 

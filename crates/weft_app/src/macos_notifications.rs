@@ -181,7 +181,7 @@ impl UnSink {
     /// because a first notification would otherwise be lost to the
     /// permission round-trip; revisit if GUI acceptance flags it.
     pub fn new(mtm: MainThreadMarker, proxy: winit::event_loop::EventLoopProxy<AppEvent>) -> Self {
-        let _ = NOTIFICATION_PROXY.set(proxy);
+        let _ = NOTIFICATION_PROXY.set(proxy); // best-effort: init-once 语义，重复安装才失败
 
         // Belt-and-suspenders: construction inside exception::catch (the
         // bundle gate above already excludes the known abort path). On
@@ -211,7 +211,7 @@ impl UnSink {
                     // 1) delegate FIRST — a response arriving before the delegate is
                     //    installed would be lost.
                     let delegate = WeftNotifDelegate::new(mtm);
-                    let _ = DELEGATE.set(delegate);
+                    let _ = DELEGATE.set(delegate); // best-effort: init-once，get-or-init 路径复用同一实例
                     if let Some(delegate) = DELEGATE.get() {
                         center.setDelegate(Some(ProtocolObject::from_ref(&**delegate)));
                     }
@@ -324,7 +324,7 @@ fn probe_bundle_identity() -> Option<String> {
                 .map(|id| id.to_string())
         })
     }
-    .ok()
+    .ok() // 异常/nil → None，调用方按“无 bundle 身份”记 debug 后跳过
     .flatten()
     .filter(|id| !id.is_empty())
 }
@@ -346,12 +346,13 @@ pub fn install_early_delegate(proxy: &winit::event_loop::EventLoopProxy<AppEvent
         tracing::debug!("early notification delegate skipped: no bundle identity (dev binary)");
         return;
     }
-    let _ = NOTIFICATION_PROXY.set(proxy.clone());
+    let _ = NOTIFICATION_PROXY.set(proxy.clone()); // best-effort: init-once，与 UnSink::new 幂等（上方文档）
     let Some(mtm) = MainThreadMarker::new() else {
         tracing::warn!("early notification delegate skipped: not on main thread");
         return;
     };
     let _ = unsafe {
+        // best-effort: Err 分支由下方 map_err 记 warn（delegate 安装失败可降级）。
         catch(std::panic::AssertUnwindSafe(|| {
             let center = UNUserNotificationCenter::currentNotificationCenter();
             // P2-1 get-or-init: shared static with UnSink::new — its later
@@ -434,6 +435,7 @@ pub(super) unsafe fn set_dock_badge(badge: Option<&str>) {
         return;
     };
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        // best-effort: panic 由下方 map_err 记 warn。
         let app = NSApplication::sharedApplication(mtm);
         // Creating the NSString per call is cheap: the caller debounces
         // badge updates to 200 ms and the string is tiny.

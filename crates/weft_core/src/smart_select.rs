@@ -590,7 +590,7 @@ fn is_ipv4(s: &str) -> bool {
         !p.is_empty()
             && p.len() <= 3
             && p.chars().all(|c| c.is_ascii_digit())
-            && p.parse::<u32>().map(|n| n <= 255).unwrap_or(false)
+            && p.parse::<u32>().map(|n| n <= 255).unwrap_or(false) // 前置 is_ascii_digit+长度守卫使 parse 不可失败
     })
 }
 

@@ -202,6 +202,7 @@ where
     }
     if parsed.alt_flips > 0 || parsed.peek_exited {
         let _ = ctrl_tx.send(AppMsg::AltFlipped {
+            // best-effort: 接收端为主线程，已随应用退出销毁
             at: at.unwrap_or_else(Instant::now),
             flips: parsed.alt_flips,
             peek_exited: parsed.peek_exited,
@@ -218,7 +219,7 @@ fn report_parse_panic(ctrl_tx: &crossbeam_channel::Sender<AppMsg>, wake: &WakeFn
         %reason,
         "parse worker panicked; reporting PtyExited and stopping the thread"
     );
-    let _ = ctrl_tx.send(AppMsg::PtyExited(Err(reason.to_string())));
+    let _ = ctrl_tx.send(AppMsg::PtyExited(Err(reason.to_string()))); // best-effort: 主线程已随应用退出销毁
     wake();
 }
 
@@ -288,7 +289,7 @@ fn run(
                 match drain_stale_backlog(&mut rx) {
                     DrainOutcome::Drained => {}
                     DrainOutcome::Exited(status) => {
-                        let _ = ctrl_tx.send(AppMsg::PtyExited(status));
+                        let _ = ctrl_tx.send(AppMsg::PtyExited(status)); // best-effort: 主线程已随应用退出销毁
                         wake();
                         return;
                     }
@@ -301,10 +302,10 @@ fn run(
                 // queued Output, so the backlog is fully parsed by now —
                 // the last bytes before a close are in the terminal BEFORE
                 // the main thread learns of the death.
-                let _ = ctrl_tx.send(AppMsg::PtyExited(status));
-                // Exit bypasses the throttle: the UI must learn of the dead
-                // child immediately (the pty_wake_due is_exit arm, applied
-                // here by force — the worker IS the waker now).
+                let _ = ctrl_tx.send(AppMsg::PtyExited(status)); // best-effort: 主线程已随应用退出销毁
+                                                                 // Exit bypasses the throttle: the UI must learn of the dead
+                                                                 // child immediately (the pty_wake_due is_exit arm, applied
+                                                                 // here by force — the worker IS the waker now).
                 wake();
                 return;
             }

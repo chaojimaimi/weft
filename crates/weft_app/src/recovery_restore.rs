@@ -231,7 +231,7 @@ impl App {
                     warn!(?e, "tab snapshot restore: split failed, skipping subtree");
                     e
                 })
-                .ok()
+                .ok() // 非丢弃：失败已由上方 map_err 的 warn 处理，子树按文档跳过
         };
         build_subtree(&mut tab, &panes.tree, initial_pane_id, &mut split_fn);
 

@@ -271,8 +271,8 @@ impl FindWorker {
                 // is the only submitter, so one drain+retry is sufficient;
                 // the worker may concurrently take the stale query, which
                 // simply makes the retry succeed without a drain.
-                let _ = self.query_rx.try_recv();
-                let _ = self.query_tx.try_send(pending);
+                let _ = self.query_rx.try_recv(); // best-effort: 排空失败即队列已空，重试自会成功
+                let _ = self.query_tx.try_send(pending); // best-effort: 断连=worker 已亡（上方 Disconnected 分支同语义）
             }
             Err(crossbeam_channel::TrySendError::Disconnected(_)) => {}
         }
@@ -296,8 +296,8 @@ impl FindWorker {
         match self.debounce_tx.try_send(pending) {
             Ok(()) => {}
             Err(crossbeam_channel::TrySendError::Full(pending)) => {
-                let _ = self.debounce_rx.try_recv();
-                let _ = self.debounce_tx.try_send(pending);
+                let _ = self.debounce_rx.try_recv(); // best-effort: 排空失败即队列已空
+                let _ = self.debounce_tx.try_send(pending); // best-effort: 断连=计时线程已亡（同上语义）
             }
             Err(crossbeam_channel::TrySendError::Disconnected(_)) => {}
         }
@@ -306,7 +306,7 @@ impl FindWorker {
     /// Non-blocking result poll. The main thread calls this in the redraw
     /// loop to drain pending results.
     pub fn try_recv_result(&self) -> Option<FindResult> {
-        self.result_rx.try_recv().ok()
+        self.result_rx.try_recv().ok() // None=当前无结果，轮询语义而非失败
     }
 }
 

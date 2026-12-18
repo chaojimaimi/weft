@@ -121,7 +121,7 @@ impl Index {
 
         self.rows.truncate(new_len);
         // Drop grapheme sizing metadata for the truncated rows.
-        let _ = self.grapheme_sizing.split_off(&new_content_len);
+        let _ = self.grapheme_sizing.split_off(&new_content_len); // best-effort: 分配失败仅遗留过期 sizing 元数据，无害
 
         self.content_len = new_content_len.as_usize();
 

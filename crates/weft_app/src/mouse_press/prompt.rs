@@ -27,7 +27,7 @@ impl App {
                     let yf = y as f32;
                     xf >= x0 && xf <= x1 && yf >= y0 && yf <= y1
                 })
-                .unwrap_or(false);
+                .unwrap_or(false); // prompt 未渲染时点击必不在框内（既定默认）
             if in_prompt {
                 if let Some(pos) = self.pixel_to_editor_pos(x, y) {
                     if let Some(tab) = self.sessions.active_mut() {
@@ -55,6 +55,7 @@ impl App {
                     }
                 });
                 if cleared.unwrap_or(false) {
+                    // 终端锁不可用按“无选区可清”兜底，无需重绘。
                     self.request_redraw();
                 }
             }

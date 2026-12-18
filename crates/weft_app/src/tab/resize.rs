@@ -258,10 +258,10 @@ impl Tab {
             if let Some(dim) = pane.pending_pty_resize {
                 let synchronized = pane
                     .with_terminal(|t| t.synchronized_output())
-                    .unwrap_or(false);
+                    .unwrap_or(false); // 终端锁不可用按“非同步输出”兜底（resize 提交不延迟）
                 let alt_active = pane
                     .with_terminal(|t| t.is_alt_screen_active())
-                    .unwrap_or(false);
+                    .unwrap_or(false); // 同上，按“非 alt-screen”兜底
                 out.push(PendingPaneResize::new(
                     *id,
                     dim,
@@ -277,7 +277,7 @@ impl Tab {
     pub(crate) fn any_synchronized_output(&self) -> bool {
         self.panes.values().any(|pane| {
             pane.with_terminal(|t| t.synchronized_output())
-                .unwrap_or(false)
+                .unwrap_or(false) // 同上
         })
     }
 }

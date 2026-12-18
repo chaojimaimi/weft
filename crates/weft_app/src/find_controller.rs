@@ -179,7 +179,7 @@ impl App {
                 .block_matches
                 .get(self.find.block_index)
                 .map(|bm| !bm.is_command)
-                .unwrap_or(false);
+                .unwrap_or(false); // 索引越界按“无需展开”兜底（重复 get 已在下方防御）
             if need_expand {
                 if let Some(bm) = self.find.block_matches.get(self.find.block_index) {
                     if let Some(mut term) = self

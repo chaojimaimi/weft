@@ -76,7 +76,7 @@ fn exit_then_request_wake<E>(exit: impl FnOnce(), wake: impl FnOnce() -> Result<
     exit();
     // EventLoopClosed = loop already gone — silent by design, the repo-wide
     // convention for every wakeup-class send (app_runtime.rs:145-150).
-    let _ = wake();
+    let _ = wake(); // best-effort: EventLoopClosed 即循环已撤（上方注释：仓库级既定约定）
 }
 
 fn pane_running_command(pane: &crate::pane::Pane) -> Option<String> {
@@ -165,6 +165,7 @@ impl App {
 
     pub(super) fn request_application_close(&mut self, event_loop: &ActiveEventLoop) {
         let confirmed = self.confirm_window_close();
+        // 返回值是 Option<()> 包装，无错误信息可取；关闭已获用户确认。
         let _ = run_if_confirmed(confirmed, || self.perform_clean_shutdown(event_loop));
         if !confirmed {
             tracing::info!("application close cancelled: foreground command still running");

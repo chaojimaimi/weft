@@ -113,7 +113,7 @@ impl TabSnapshot {
     /// from the stored JSON string. Returns `None` on parse failure (the
     /// caller falls back to an empty buffer).
     pub fn decode_editor_buffer(json: &str) -> Option<crate::editor::EditorBuffer> {
-        serde_json::from_str(json).ok()
+        serde_json::from_str(json).ok() // 解析失败 → None，调用方按文档回退空缓冲
     }
 }
 
@@ -143,7 +143,7 @@ impl BlockStore {
             let panes_json: Option<String> = snap
                 .panes
                 .as_ref()
-                .and_then(|tree| serde_json::to_string(tree).ok());
+                .and_then(|tree| serde_json::to_string(tree).ok()); // 编码失败 → NULL → 单 pane 恢复（上方既定回退）
             tx.execute(
                 "INSERT INTO tabs (id, position, active, cwd, block_scroll_offset, editor_buffer, shell_phase, block_ids, panes) \
                  VALUES (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -201,19 +201,19 @@ pub(crate) fn row_to_tab_snapshot(row: &Row) -> rusqlite::Result<TabSnapshot> {
     let block_scroll_offset: i64 = row.get(3)?;
     let editor_buffer: String = row.get(4)?;
     let shell_phase: String = row.get(5)?;
-    let block_ids_json: Option<String> = row.get(6).ok();
+    let block_ids_json: Option<String> = row.get(6).ok(); // 列缺失 → None → 空列表（旧库兼容）
     let block_ids: Vec<u64> = block_ids_json
         .as_deref()
-        .and_then(|json| serde_json::from_str(json).ok())
+        .and_then(|json| serde_json::from_str(json).ok()) // 损坏 JSON → 空列表回退
         .unwrap_or_default();
     // v1.12.28 (P1-02 ①): column-level backward compat — the v1.12.28
     // migration adds the `panes` column, so pre-v1.12.28 rows read back
     // NULL → `None` → single-pane restore. A decode failure (corrupt JSON
     // or an unknown `SplitDirection` enum value) also decodes to `None`.
-    let panes_json: Option<String> = row.get(7).ok();
+    let panes_json: Option<String> = row.get(7).ok(); // 列缺失 → None → 单 pane 恢复（上方 v1.12.28 注释）
     let panes: Option<PaneTreeSnapshot> = panes_json
         .as_deref()
-        .and_then(|json| serde_json::from_str(json).ok());
+        .and_then(|json| serde_json::from_str(json).ok()); // 损坏 JSON → None（同上既定回退）
     Ok(TabSnapshot {
         position: position as usize,
         active,

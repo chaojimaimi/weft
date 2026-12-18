@@ -494,7 +494,7 @@ impl BlockLayoutCache {
             let base = entry.map(|c| c.base_row_count).unwrap_or(0);
             acc += base;
             self.prefix_sum.push(acc);
-            let is_clear = entry.map(|c| c.is_clear).unwrap_or(false);
+            let is_clear = entry.map(|c| c.is_clear).unwrap_or(false); // 缓存缺失按“非空白块”计（保守前缀和）
             clear_acc += usize::from(is_clear);
             self.clear_prefix_sum.push(clear_acc);
         }

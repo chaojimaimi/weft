@@ -98,7 +98,7 @@ impl App {
             .sessions
             .active()
             .and_then(|tab| tab.with_terminal(|t| t.show_block_view()))
-            .unwrap_or(false);
+            .unwrap_or(false); // 无活动 tab 按“非 block view”兜底（手势走 grid 分支）
         if block_view {
             if let winit::event::MouseScrollDelta::PixelDelta(pos) = delta {
                 if phase == winit::event::TouchPhase::Cancelled {
@@ -113,7 +113,7 @@ impl App {
                     .sessions
                     .active()
                     .and_then(|tab| tab.with_terminal(|t| t.is_alt_screen_history_peek()))
-                    .unwrap_or(false);
+                    .unwrap_or(false); // 无活动 tab 按“不在 peek”兜底
                 if peeking && !self.interaction.mods.state().shift_key() {
                     // snap_to_bottom clears the flag and arms the gate's
                     // re-entry lockout (exit edge detected inside).
@@ -295,7 +295,7 @@ impl App {
                 .sessions
                 .active_mut()
                 .map(|tab| tab.queue_tui_scroll(rows, pos.col, pos.row, m))
-                .unwrap_or(false);
+                .unwrap_or(false); // 无活动 tab 时未入队，下方 queued=false 自行跳过
             if queued {
                 if let Some(delay) = self
                     .sessions
@@ -303,13 +303,16 @@ impl App {
                     .and_then(|tab| tab.take_tui_scroll_wake_delay())
                 {
                     let proxy = self.proxy.clone();
-                    std::thread::Builder::new()
+                    if let Err(error) = std::thread::Builder::new()
                         .name(String::from("weft-mouse"))
                         .spawn(move || {
                             std::thread::sleep(delay);
-                            let _ = proxy.send_event(AppEvent::Wake);
+                            let _ = proxy.send_event(AppEvent::Wake); // best-effort: EventLoopClosed 即循环已撤
                         })
-                        .ok();
+                    {
+                        // 线程 spawn 失败 = 延迟唤醒丢失（lifecycle_controller 同款记录）。
+                        tracing::debug!(?error, "weft-mouse delayed wake spawn failed");
+                    }
                 }
                 return;
             }
@@ -401,7 +404,7 @@ impl App {
                         tab.selection_handler.selecting,
                         tab.selection_handler.selection.is_some(),
                         tab.with_terminal(|t| t.primary_screen_app_active())
-                            .unwrap_or(false),
+                            .unwrap_or(false), // 无终端锁按“TUI 未激活”兜底
                     ),
                     None => (false, false, false),
                 }
@@ -416,7 +419,7 @@ impl App {
                     .sessions
                     .active_mut()
                     .map(|tab| tab.enter_primary_history_if_active())
-                    .unwrap_or(false);
+                    .unwrap_or(false); // 无活动 tab 即未进入（diagnose 日志如实记录 entered=false）
                 tracing::debug!(
                     entered,
                     rows,
@@ -431,7 +434,7 @@ impl App {
             .sessions
             .active()
             .and_then(|tab| tab.with_terminal(|t| t.show_block_view()))
-            .unwrap_or(false);
+            .unwrap_or(false); // 无活动 tab 按“非 block view”兜底
         if block_view {
             // A1: compute max_scroll LIVE from the layout cache (the
             // per-frame cached value is None during grid-mode execution —
@@ -509,7 +512,7 @@ impl App {
                         tab.selection_handler.selecting,
                         tab.selection_handler.selection.is_some(),
                         tab.with_terminal(|t| t.primary_screen_app_active())
-                            .unwrap_or(false),
+                            .unwrap_or(false), // 无终端锁按“TUI 未激活”兜底
                     ),
                     None => (false, false, false),
                 }
@@ -524,7 +527,7 @@ impl App {
                     .sessions
                     .active_mut()
                     .map(|tab| tab.enter_primary_history_if_active())
-                    .unwrap_or(false);
+                    .unwrap_or(false); // 无活动 tab 即未进入（diagnose 日志如实记录 entered=false）
                 tracing::debug!(
                     entered,
                     rows,
@@ -537,7 +540,7 @@ impl App {
             .sessions
             .active()
             .and_then(|tab| tab.with_terminal(|t| t.show_block_view()))
-            .unwrap_or(false);
+            .unwrap_or(false); // 无活动 tab 按“非 block view”兜底
         if block_view {
             // A1: compute max_scroll LIVE from the layout cache. The per-frame
             // cached value is None during grid-mode execution (primary-screen TUI),
@@ -667,7 +670,7 @@ impl App {
                         terminal.primary_history_view() || terminal.is_alt_screen_history_peek()
                     })
                 })
-                .unwrap_or(false);
+                .unwrap_or(false); // 无活动 tab 按“非快照上下文”兜底
             let down_threshold = down_autoscroll_threshold(bottom, ch, snapshot_context);
             if (y as f32) < top - ch {
                 Some((AutoscrollDir::Up, (top - ch) - y as f32))
@@ -683,7 +686,7 @@ impl App {
                 .sessions
                 .active()
                 .and_then(|tab| tab.with_terminal(|t| t.primary_screen_app_active()))
-                .unwrap_or(false);
+                .unwrap_or(false); // 无活动 tab 按“TUI 未激活”兜底（下方直接放弃拖拽自动滚动）
             if !tui_active {
                 return None;
             }
