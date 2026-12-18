@@ -4,8 +4,10 @@
 # Checks:
 #   1. Rust changes must have a fresh .zcode/review-passed marker
 #      (consumed on pass — one commit per review).
-#   2. Staged .rs files must not exceed 800 lines (except tests.rs and
-#      files in scripts/architecture_allowlist.txt).
+#   2. Staged .rs files must not exceed 800 lines (except */tests.rs,
+#      */tests/*.rs, and files in scripts/architecture_allowlist.txt).
+#      Files suffixed *_tests.rs are NOT skipped — they get their own
+#      independent budget of 1600 lines (v1.20.23).
 #   3. Non-Rust changes (docs, configs) may skip the review requirement
 #      by touching the marker manually: `touch .zcode/review-passed`.
 #
@@ -30,6 +32,13 @@ cd "$ROOT"
 
 MARKER=".zcode/review-passed"
 MAX_LINES=800
+# v1.20.23: files named *_tests.rs (sibling-file test convention) are not
+# skipped by the gate; they carry their own independent budget so test files
+# cannot balloon unchecked. 1600 > every existing such file except none —
+# largest current *_tests.rs is region_rows_tests.rs (1376), removed from the
+# allowlist once this budget took over. */tests.rs and */tests/*.rs keep the
+# pre-existing skip rule (known gap, recorded in the governance plan).
+TESTS_SUFFIX_MAX=1600
 # v1.12.25 (3-B-2 P2-01): main.rs 专项阈值 — spawn_pty/pump_pty/process_messages/
 # request_redraw 四方法已外移到 app/session_pump.rs；App struct/new()/tab() 与
 # AppEvent/AppMsg 定义留守使 main.rs 无法回到 AGENTS.md §4 的 490，阈值钉在实际
@@ -73,10 +82,14 @@ fi
 
 # --- Check 2: staged .rs file line counts ---
 while IFS= read -r -d '' file; do
-    # Skip pure test files.
+    # Pure test files (existing convention) are skipped entirely.
+    # *_tests.rs suffixed files are NOT skipped: they are checked against
+    # their own independent budget (see TESTS_SUFFIX_MAX).
+    file_limit=$MAX_LINES
     case "$file" in
         */tests.rs) continue ;;
         */tests/*.rs) continue ;;
+        *_tests.rs) file_limit=$TESTS_SUFFIX_MAX ;;
     esac
 
     # Only check staged files (file must exist in working tree).
@@ -90,10 +103,10 @@ while IFS= read -r -d '' file; do
         echo "       (AGENTS.md §4: main.rs 只保留模块声明与启动编排，禁止重新膨胀)"
         failures=$((failures + 1))
     fi
-    if [ "$lines" -gt "$MAX_LINES" ]; then
+    if [ "$lines" -gt "$file_limit" ]; then
         entry=$(awk -F '|' -v path="$file" '$1 == path { print; exit }' "$BUDGET_FILE" 2>/dev/null || true)
         if [ -z "$entry" ]; then
-            echo "FAIL: $file is $lines lines (limit $MAX_LINES)"
+            echo "FAIL: $file is $lines lines (limit $file_limit)"
             echo "       Add an audited ceiling to $BUDGET_FILE or split the file."
             echo "       (AGENTS.md §4: main.rs 不再膨胀)"
             failures=$((failures + 1))

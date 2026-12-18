@@ -7,9 +7,11 @@ mod targets;
 // v1.20.3 WP1 1B: hit-test / pixel→content mapping family moved to a
 // #[path] submodule (line-count debt; same extraction shape as targets.rs).
 // The #[path] is relative to src/ because geometry_controller.rs is a
-// non-mod.rs file.
-#[path = "geometry_controller/hit_tests.rs"]
-mod hit_tests;
+// non-mod.rs file. v1.20.23: renamed hit_tests.rs → hit_testing.rs — the
+// module is production code, and the `_tests` suffix collides with the
+// test-file naming convention (and the gate's `*_tests.rs` budget rule).
+#[path = "geometry_controller/hit_testing.rs"]
+mod hit_testing;
 
 /// Action triggered by clicking a button in the find popup. Produced by
 /// `App::find_button_at` (this controller — the hit-test lives here) from

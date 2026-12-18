@@ -27,7 +27,7 @@ use crate::scene::SemanticRole;
 /// owner: Note > Palette > Settings > Find > ContextMenu > PanelSearch >
 /// Completion > base. The base arm is the AX-side parallel resolution:
 /// `editor_active` (the caller passes the REAL predicate —
-/// `terminal.effective_input_mode() == InputMode::Editor`, hit_tests.rs:346
+/// `terminal.effective_input_mode() == InputMode::Editor`, hit_testing.rs:346
 /// precedent; do NOT hard-code `true`) → [`FocusId::Terminal`], otherwise
 /// (passthrough, e.g. `ShellPhase::NotIntegrated`) → `Tab(active_tab)`,
 /// which resolves to the active tab's RadioButton (see the truth table's
@@ -129,7 +129,7 @@ impl crate::App {
     /// The App adapter (PLAN_v12022 §1.1 纯核+薄壳): thread the REAL
     /// predicates into [`resolve_focus_id`]. The editor-active predicate is
     /// the terminal's `effective_input_mode() == InputMode::Editor`
-    /// (hit_tests.rs:346 precedent — the keyboard wrapper's hard-coded
+    /// (hit_testing.rs:346 precedent — the keyboard wrapper's hard-coded
     /// `true` at focus.rs:246 is intentionally NOT copied; P2-2 keeps that
     /// wrapper untouched). A missing session falls back to passthrough
     /// semantics (tab RadioButton landing).

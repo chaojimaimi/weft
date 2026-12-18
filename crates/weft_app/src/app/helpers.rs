@@ -280,8 +280,8 @@ pub(crate) fn first_run_welcome() -> Option<String> {
     // fails later, we don't want to re-show the welcome on every launch.
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(&marker, b"1");
-    // Leading space + HIST_IGNORE_SPACE (default in zsh) keeps this out of
-    // shell history. The printf is one-shot; it doesn't persist anywhere.
+    // Leading space: shells with HIST_IGNORE_SPACE enabled (NOT a zsh default —
+    // it needs an explicit `setopt`) keep it out of history; otherwise it lands there.
     Some(welcome_banner_command(env!("CARGO_PKG_VERSION")))
 }
 
@@ -299,7 +299,7 @@ fn welcome_banner_command(version: &str) -> String {
          \\033[2m#   Cmd+,        Settings     Cmd+Shift+T  Cycle theme\\033[0m\\n\
          \\033[2m# Block view groups commands and output. Type a command and press Enter.\\033[0m\\n"
     );
-    // Leading space keeps this out of zsh history (HIST_IGNORE_SPACE default).
+    // Leading space: skipped only when the user enabled HIST_IGNORE_SPACE (not a zsh default).
     format!(" printf '%b' '{banner}'\n")
 }
 
