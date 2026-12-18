@@ -321,7 +321,6 @@ fn ax_node(element: CFRef, depth: usize, budget: &mut WalkBudget) -> Value {
 #[cfg(debug_assertions)]
 const DEPTH_LIMIT: &str = "depth limit";
 
-#[cfg(debug_assertions)]
 /// The plain NSAccessibility getter sweep for one walk node (v1.20.23 batch
 /// 5: moved verbatim out of `direct_node`).
 ///

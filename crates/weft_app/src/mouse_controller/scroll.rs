@@ -310,7 +310,7 @@ impl App {
                             let _ = proxy.send_event(AppEvent::Wake); // best-effort: EventLoopClosed 即循环已撤
                         })
                     {
-                        // 线程 spawn 失败 = 延迟唤醒丢失（lifecycle_controller 同款记录）。
+                        // 延迟唤醒丢失属装饰性，debug 级（对照 lifecycle_controller 关机看门狗的 warn 语义）。
                         tracing::debug!(?error, "weft-mouse delayed wake spawn failed");
                     }
                 }

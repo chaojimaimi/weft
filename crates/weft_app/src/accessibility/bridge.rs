@@ -57,7 +57,7 @@ declare_class!(
     pub(super) struct WeftAccessibilityElement;
 
     // SAFETY: Super=NSAccessibilityElement 正确；NAME 全进程唯一；InteriorMutable 必需——
-    // ivars 全是 Cell，在 AX 客户端并发读取的同时被同步路径改写，objc2 要求声明内部可变。
+    // 可变 ivar 全为 Cell（node_id 构造后不可变），在 AX 客户端并发读取的同时被同步路径改写，objc2 要求声明内部可变。
     unsafe impl ClassType for WeftAccessibilityElement {
         type Super = NSAccessibilityElement;
         type Mutability = mutability::InteriorMutable;

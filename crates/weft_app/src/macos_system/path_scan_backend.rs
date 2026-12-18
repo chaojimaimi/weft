@@ -150,6 +150,7 @@ fn resolve_login_path() -> Option<std::ffi::OsString> {
             }
             Err(_) => {
                 let _ = child.kill(); // best-effort: 竞争退出时 ESRCH 属预期
+                let _ = child.wait(); // best-effort: reap 守卫（与超时分支对称；已 reap 时 wait 立即返回）
                 return None;
             }
         }
