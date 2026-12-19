@@ -56,7 +56,7 @@ bug 修复**禁止凭猜直接改代码**。必须遵循 `superpowers:systematic
 ### 大文件分析用 context-mode
 
 分析 >500 行的文件时，优先用 `ctx_execute_file`（sandbox 内运行代码分析，只返回摘要），而非 `Read` 整个文件。
-当前大文件集中在 `vt/tests.rs`(6870)、`config/tests.rs`(3749)、`pane_layout.rs`(1867)、`config/theme.rs`(1135)、`blocks/semantic.rs`(1044) 等（行数为 2026-12-18 实测），直接 Read 会消耗大量上下文。
+当前大文件集中在 `vt/tests.rs`(7271)、`config/tests.rs`(3749)、`pane_layout.rs`(1867)、`config/theme.rs`(1135)、`blocks/semantic.rs`(1044) 等（行数为 2026-12-19 实测），直接 Read 会消耗大量上下文。
 
 ### 命令绕行
 
