@@ -22,7 +22,7 @@ rust-version = "1.89"
 # truncated them, defeating `MAX_HYPERLINK_URL_LEN` enforcement. The
 # `MAX_HYPERLINK_ENTRIES` + `MAX_HYPERLINK_URL_LEN` caps in `hyperlink.rs`
 # bound memory at the application level.
-vte = { version = "0.13", default-features = false }
+vte = { version = "0.15", default-features = false }
 tokio = { version = "1", features = ["full"] }
 nix = { version = "0.29", features = ["term", "process", "signal", "fs", "poll"] }
 # v1.11.5 OSC52: already in Cargo.lock as a transitive dep (0.22.1) — promote
