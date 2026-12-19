@@ -314,7 +314,7 @@ fn error_display() {
 /// Marked `#[ignore]` because it spawns a real subprocess (needs a PTY
 /// and a working fork). Run with `cargo test -- --ignored`.
 #[tokio::test]
-#[ignore]
+#[ignore = "functional but needs a real PTY and fork (spawns a real subprocess) — run with --ignored"]
 async fn spawn_unknown_command_child_exits() {
     let mut pty = Pty::spawn("/no/such/binary/xyzzy", (24, 80))
         .expect("forkpty itself should succeed even if the program doesn't exist");

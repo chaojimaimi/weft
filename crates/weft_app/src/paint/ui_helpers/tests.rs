@@ -424,7 +424,7 @@ fn keep_visible_offset_tolerates_list_shorter_than_window() {
 /// CI performance gate for F3 history virtualization. Kept ignored in the
 /// normal suite because wall-clock assertions should run in isolation.
 #[test]
-#[ignore]
+#[ignore = "perf: wall-clock budget at 10k blocks; shared runners time the runner, not the code — run isolated with --ignored"]
 fn perf_panel_10k_history_filter_and_virtualize() {
     let blocks: Vec<Block> = (0..10_000)
         .map(|i| Block {
@@ -463,7 +463,7 @@ fn perf_panel_10k_history_filter_and_virtualize() {
 /// v1.10 scale gate: locating an unfiltered visible window must remain
 /// interactive at 10k/50k/100k blocks. Construction is excluded.
 #[test]
-#[ignore]
+#[ignore = "perf: 10k/50k/100k block construction plus timing — run isolated with --ignored"]
 fn perf_panel_v110_scale_visible_window() {
     for size in [10_000usize, 50_000, 100_000] {
         let blocks: Vec<Block> = (0..size)

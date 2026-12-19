@@ -867,7 +867,7 @@ fn screen_owned_terminal(rows: usize, cols: usize, ring: usize) -> Terminal {
 /// is seeded through the REAL append path so the ledger stays consistent;
 /// 7-byte lines keep 100k lines under the 1MiB split budget.
 #[test]
-#[ignore]
+#[ignore = "perf: snapshot refresh cost at 10k/50k/100k lines (V110_METRIC data) — run isolated with --ignored"]
 fn perf_snapshot_refresh_cost_scaling() {
     for head_lines in [10_000usize, 50_000, 100_000] {
         let mut t = screen_owned_terminal(30, 100, 2_000);
@@ -901,7 +901,7 @@ fn perf_snapshot_refresh_cost_scaling() {
 /// between a full-span walk (9k all-false rows) and the same terminal
 /// geometry with an empty ring (viewport-only walk).
 #[test]
-#[ignore]
+#[ignore = "perf: all-false owned-mask walk cost (V110_METRIC data) — run isolated with --ignored"]
 fn perf_owned_walk_allfalse_mask_iteration_cost() {
     // Full span: ring starts empty at capture start, so document_start == 0
     // and 9k scrolled-out (mask-false) rows sit between it and the viewport.

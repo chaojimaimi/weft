@@ -4733,7 +4733,7 @@ mod perf_benchmarks {
 
     /// `seq 1 10000` — plan target: < 50ms (Warp ~10ms).
     #[test]
-    #[ignore]
+    #[ignore = "perf: 50ms budget; CI runners are slower and noisier (perf_slack) — run isolated with --ignored"]
     fn bench_seq_10000() {
         println!("\n=== Phase 1.5 benchmark: seq 1 10000 (target < 50ms) ===");
         let bytes = seq_output(10_000);
@@ -4750,7 +4750,7 @@ mod perf_benchmarks {
     /// grid. Pair with macOS `sample` on the running test process to
     /// attribute the per-line cost (PLAN_v1137).
     #[test]
-    #[ignore]
+    #[ignore = "perf: 2M-line profiling baseline for macOS sample — run isolated with --ignored"]
     fn bench_seq_2m_profiling() {
         println!("\n=== v1.13.7 profiling bench: seq 2m, 45x170 grid ===");
         let bytes = seq_output(2_000_000);
@@ -4765,7 +4765,7 @@ mod perf_benchmarks {
 
     /// `seq 1 100000` — plan target: < 300ms (Warp ~50ms).
     #[test]
-    #[ignore]
+    #[ignore = "perf: 300ms budget; shared CI runners are too noisy — run isolated with --ignored"]
     fn bench_seq_100000() {
         println!("\n=== Phase 1.5 benchmark: seq 1 100000 (target < 300ms) ===");
         let bytes = seq_output(100_000);
@@ -4779,7 +4779,7 @@ mod perf_benchmarks {
 
     /// `ls -la /usr/bin` style (~1000 entries) — plan target: < 20ms (Warp ~5ms).
     #[test]
-    #[ignore]
+    #[ignore = "perf: 20ms budget; shared CI runners are too noisy — run isolated with --ignored"]
     fn bench_ls_usr_bin() {
         println!("\n=== Phase 1.5 benchmark: ls -la /usr/bin (target < 20ms) ===");
         let bytes = ls_output(1000);
@@ -4793,7 +4793,7 @@ mod perf_benchmarks {
 
     /// Pure ASCII bulk (no escapes) — measures the C1 fast-path ceiling.
     #[test]
-    #[ignore]
+    #[ignore = "perf: C1 fast-path ceiling reference, prints only — run isolated with --ignored"]
     fn bench_pure_ascii_100k() {
         println!("\n=== Phase 1.5 benchmark: pure ASCII bulk (no escapes) ===");
         let bytes: Vec<u8> = (0..100_000)
@@ -4807,7 +4807,7 @@ mod perf_benchmarks {
 
     /// Color-heavy output (SGR every line) — measures escape-sequence overhead.
     #[test]
-    #[ignore]
+    #[ignore = "perf: per-line SGR overhead baseline, prints only — run isolated with --ignored"]
     fn bench_color_output() {
         println!("\n=== Phase 1.5 benchmark: colored output (SGR per line) ===");
         let mut bytes = Vec::with_capacity(80_000);
@@ -6121,7 +6121,7 @@ fn same_dims_pty_resize_preserves_ownership_evidence() {
 /// reproduces the field zoom-out resize (62x200 -> 33x91) over a
 /// seq-1-18900-shaped document and times both directions.
 #[test]
-#[ignore]
+#[ignore = "perf: appendix-I baseline, 18900-line two-way resize timing — run isolated with --ignored"]
 fn bench_shrink_and_grow_resize_18900_lines() {
     use std::time::Instant;
 

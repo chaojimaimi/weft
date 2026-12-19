@@ -213,7 +213,7 @@ fn hold_expired_truth_table() {
 /// Aggregation granularity depends on kernel scheduling: deliberately NOT
 /// asserted (flake discipline).
 #[tokio::test]
-#[ignore]
+#[ignore = "functional but slow: 8MiB flood through a real /bin/sh PTY (60s budget) — run with --ignored"]
 async fn flood_read_batches_preserve_byte_stream() {
     const TOTAL_BYTES: usize = 8 * 1024 * 1024;
     // `yes <arg>` emits "<arg>\n" forever; head -c truncates to the exact

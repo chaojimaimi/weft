@@ -40,7 +40,7 @@ fn synthetic_shell_output(n: usize) -> Vec<u8> {
 }
 
 #[test]
-#[ignore]
+#[ignore = "perf: 5s sanity plus V110_METRIC record at 100k lines — run isolated with --ignored"]
 fn bench_v110_vt_parse_100k_lines() {
     println!("\n=== v1.10 bench: parse 100k lines of shell output ===");
     let bytes = synthetic_shell_output(100_000);
@@ -65,7 +65,7 @@ fn bench_v110_vt_parse_100k_lines() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "perf: 1M-line parse (30s budget, memory/eviction) — run isolated with --ignored"]
 fn bench_v110_vt_parse_1m_lines_scrollback() {
     println!("\n=== v1.10 bench: parse 1M lines with scrollback ===");
     // 1M 行会触发 scrollback 淘汰——测量内存与解析综合表现
@@ -91,7 +91,7 @@ fn bench_v110_vt_parse_1m_lines_scrollback() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "perf: 1ms/call upper bound on long line — run isolated with --ignored"]
 fn bench_v110_smart_select_on_long_line() {
     println!("\n=== v1.10 bench: Smart Select match_at on long line ===");
     // 模拟编译器输出：长行含多个 path:line:column + URL
@@ -134,7 +134,7 @@ fn bench_v110_smart_select_on_long_line() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "perf: repeated resize after 50k lines of output — run isolated with --ignored"]
 fn bench_v110_resize_under_load() {
     println!("\n=== v1.10 bench: resize during/after large output ===");
     // V110_PLAN §3.4 "8 Tab × 2 Pane 切换 p95 < 16ms"——此处测单 grid resize。

@@ -122,7 +122,7 @@ fn run_stream_bench(name: &str, bytes: &[u8], lines: usize) {
 /// Block 捕获缓冲按 DEFAULT_OUTPUT_CAP 截断——这是生产行为（网格始终持有
 /// 完整显示输出，截断只影响块摘录），本基准刻意保留该路径参与测量。
 #[test]
-#[ignore]
+#[ignore = "perf: 16MiB stream with only a 2MB/s disaster floor; real judgement is a human baseline comparison"]
 fn bench_long_line_stream() {
     println!(
         "\n=== v1.12.17 T0 bench: 16 MiB long-line stream \
@@ -135,7 +135,7 @@ fn bench_long_line_stream() {
 
 /// 30 万行短行流（捕获开）：模拟 shell 集成下的 `seq 1 300000`。
 #[test]
-#[ignore]
+#[ignore = "perf: 300k-line seq stream throughput baseline — run isolated with --ignored"]
 fn bench_short_line_stream() {
     println!(
         "\n=== v1.12.17 T0 bench: {} short lines (seq form, capture on, 40x120) ===",
@@ -150,7 +150,7 @@ fn bench_short_line_stream() {
 /// 跳过。与 bench_short_line_stream 的差 = 捕获 on/off 归因，服务后续
 /// profile 立项（T5）。长行不做此变体。
 #[test]
-#[ignore]
+#[ignore = "perf: capture on/off attribution baseline — run isolated with --ignored"]
 fn bench_short_line_no_capture() {
     println!(
         "\n=== v1.12.17 T0 bench: {} short lines (seq form, capture OFF, 40x120) ===",

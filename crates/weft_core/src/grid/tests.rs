@@ -1602,7 +1602,7 @@ fn resize_marks_all_rows_dirty() {
 /// CI performance gate for live resize with the configured 10k scrollback.
 /// Ignored in the normal suite so wall-clock assertions run in isolation.
 #[test]
-#[ignore]
+#[ignore = "perf: 10k scrollback x 6 resizes under a 1s budget — run isolated with --ignored"]
 fn perf_resize_10k_scrollback() {
     let mut grid = Grid::with_scrollback(40, 120, 10_000);
     for i in 0..10_000 {
@@ -1813,7 +1813,7 @@ fn fill_mixed_scrollback_60x200() -> Grid {
 /// one Cell is exactly 24 bytes (pinned above), so ~4M merged cells ≈ ~96MB
 /// if the rewrap path cloned every cell.
 #[test]
-#[ignore]
+#[ignore = "measurement: prints alloc snapshots, not pass/fail — release-only (--release --ignored --test-threads=1)"]
 fn measure_reflow_single_step_61x200() {
     let _guard = measure_lock();
     let mut grid = fill_mixed_scrollback_60x200();
@@ -1834,7 +1834,7 @@ fn measure_reflow_single_step_61x200() {
 /// 3B Phase A gate — 60-step ±1 column resize storm (drag simulation),
 /// same fixture and release protocol as the single-step measurement.
 #[test]
-#[ignore]
+#[ignore = "measurement: 60-step +-1-column drag simulation, prints alloc counts — not pass/fail"]
 fn measure_reflow_storm_60_steps() {
     let _guard = measure_lock();
     let mut grid = fill_mixed_scrollback_60x200();
@@ -1865,7 +1865,7 @@ fn measure_reflow_storm_60_steps() {
 /// `cargo test -p weft_core --lib --release -- --ignored --test-threads=1
 /// --nocapture measure_oscillation`.
 #[test]
-#[ignore]
+#[ignore = "measurement: steady-state alloc accounting across resize oscillation — not pass/fail"]
 fn measure_reflow_oscillation_steady_state() {
     let _guard = measure_lock();
     let mut grid = fill_mixed_scrollback_60x200();
