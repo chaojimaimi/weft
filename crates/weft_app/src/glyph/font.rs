@@ -337,6 +337,10 @@ fn variant_properties_match(
     true
 }
 
+/// Default-emoji-presentation classifier: `true` routes the char to Apple
+/// Color Emoji. Data source: UCD `emoji-data.txt`, 2026-01-30 edition,
+/// `Emoji_Presentation` property (plus the historical block ranges below).
+/// Text-presentation symbols (★ ℹ ⚠ ◇ …) are deliberately NOT listed.
 pub(super) fn is_emoji_char(ch: char) -> bool {
     matches!(ch,
         '\u{231A}'..='\u{231B}' | '\u{23E9}'..='\u{23EC}' | '\u{23F0}' | '\u{23F3}' |
@@ -351,7 +355,14 @@ pub(super) fn is_emoji_char(ch: char) -> bool {
         '\u{1F600}'..='\u{1F64F}' | // Emoticons
         '\u{1F680}'..='\u{1F6FF}' | // Transport and Map
         '\u{1F1E0}'..='\u{1F1FF}' | // Flags
-        '\u{1F900}'..='\u{1FAFF}'   // Supplemental Symbols and Extended-A
+        '\u{1F900}'..='\u{1FAFF}' | // Supplemental Symbols and Extended-A
+        // Emoji_Presentation gaps filled in v1.20.24 (UCD emoji-data.txt,
+        // 2026-01-30 edition):
+        '\u{2B1B}'..='\u{2B1C}' | '\u{2B50}' | '\u{2B55}' |
+        '\u{1F004}' | '\u{1F0CF}' | '\u{1F18E}' | '\u{1F191}'..='\u{1F19A}' |
+        '\u{1F201}' | '\u{1F21A}' | '\u{1F22F}' | '\u{1F232}'..='\u{1F236}' |
+        '\u{1F238}'..='\u{1F23A}' | '\u{1F250}'..='\u{1F251}' |
+        '\u{1F7E0}'..='\u{1F7EB}' | '\u{1F7F0}'
     )
 }
 
@@ -368,5 +379,98 @@ mod tests {
             !is_emoji_char('★'),
             "text-presentation star stays in symbol font"
         );
+    }
+
+    #[test]
+    fn emoji_presentation_gaps_are_covered() {
+        // The 43 codepoints (15 ranges) that UCD emoji-data.txt (2026-01-30)
+        // marks Emoji_Presentation but the pre-v1.20.24 table missed.
+        let gaps = [
+            '\u{2B1B}',
+            '\u{2B1C}',
+            '\u{2B50}',
+            '\u{2B55}',
+            '\u{1F004}',
+            '\u{1F0CF}',
+            '\u{1F18E}',
+            '\u{1F191}',
+            '\u{1F192}',
+            '\u{1F193}',
+            '\u{1F194}',
+            '\u{1F195}',
+            '\u{1F196}',
+            '\u{1F197}',
+            '\u{1F198}',
+            '\u{1F199}',
+            '\u{1F19A}',
+            '\u{1F201}',
+            '\u{1F21A}',
+            '\u{1F22F}',
+            '\u{1F232}',
+            '\u{1F233}',
+            '\u{1F234}',
+            '\u{1F235}',
+            '\u{1F236}',
+            '\u{1F238}',
+            '\u{1F239}',
+            '\u{1F23A}',
+            '\u{1F250}',
+            '\u{1F251}',
+            '\u{1F7E0}',
+            '\u{1F7E1}',
+            '\u{1F7E2}',
+            '\u{1F7E3}',
+            '\u{1F7E4}',
+            '\u{1F7E5}',
+            '\u{1F7E6}',
+            '\u{1F7E7}',
+            '\u{1F7E8}',
+            '\u{1F7E9}',
+            '\u{1F7EA}',
+            '\u{1F7EB}',
+            '\u{1F7F0}',
+        ];
+        assert_eq!(gaps.len(), 43);
+        for ch in gaps {
+            assert!(
+                is_emoji_char(ch),
+                "U+{:04X} must use Apple Color Emoji",
+                ch as u32
+            );
+        }
+    }
+
+    #[test]
+    fn emoji_presentation_boundary_neighbors_stay_text() {
+        // Direct neighbors of the v1.20.24 additions that are NOT
+        // Emoji_Presentation — they must stay on the text font path.
+        for ch in [
+            '\u{2B1A}',
+            '\u{2B51}',
+            '\u{1F003}',
+            '\u{1F0D0}',
+            '\u{1F18D}',
+            '\u{1F190}',
+            '\u{1F19B}',
+            '\u{1F200}',
+            '\u{1F202}',
+            '\u{1F21B}',
+            '\u{1F22E}',
+            '\u{1F231}',
+            '\u{1F237}',
+            '\u{1F23B}',
+            '\u{1F24F}',
+            '\u{1F252}',
+            '\u{1F7DF}',
+            '\u{1F7EC}',
+            '\u{1F7EF}',
+            '\u{1F7F1}',
+        ] {
+            assert!(
+                !is_emoji_char(ch),
+                "U+{:04X} must stay text-presentation",
+                ch as u32
+            );
+        }
     }
 }
