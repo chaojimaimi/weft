@@ -36,6 +36,13 @@ on:
         required: true
         default: "1.10.4"
 
+# v1.20.24 (audit P2-14b): DORMANT channel — dispatch-only, with no
+# Developer ID secrets configured. Before notarization is ever enabled here,
+# this workflow MUST first be split into the same two-job least-privilege
+# shape as sparkle-release.yml (build: no secrets, contents:read, unpersisted
+# checkout; sign-publish: secrets, contents:write, artifact hand-off) and
+# brought under scripts/ci_permissions_check.py. See the 2026-12 audit
+# clearance ledger (P2-14b).
 permissions:
   contents: write
 

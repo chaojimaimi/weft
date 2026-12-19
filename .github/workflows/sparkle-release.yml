@@ -2,24 +2,33 @@
 # the SOLE owner of `v*.*.*` tags (D3: release.yml and build-unsigned.yml are
 # workflow_dispatch-only from now on).
 #
-# Pipeline: quality gates → build → DMG → EdDSA sign (sign_update) → appcast
-# item → gh-pages feed push (continue-on-error, plan R2) → draft GitHub
-# Release with DMG + SHA256SUMS (D2: draft:true — publishing the release is a
-# manual step; the appcast item's download URL targets the release asset and
-# goes live with the publish).
+# v1.20.24 (audit P2-14b): two-job least-privilege split + rehearsal lane.
+# Invariant: the signed DMG, SHA256SUMS and the GitHub Release asset all come
+# from the ONE downloaded artifact inside `sign-publish` — nothing is signed,
+# checksummed or published in `build`. `build` runs every third-party build
+# step with NO secrets and a read-only, never-persisted token; `sign-publish`
+# holds the Sparkle key and contents:write and never runs cargo. Enforced by
+# scripts/ci_permissions_check.py in ci.yml.
+#
+# Pipeline: build (quality gates → DMG, read-only) → [weft-dmg artifact] →
+# sign-publish: EdDSA sign (sign_update) → appcast item → gh-pages feed push
+# (continue-on-error, plan R2) → draft GitHub Release with DMG + SHA256SUMS
+# (D2: draft:true — publishing the release is a manual step; the appcast
+# item's download URL targets the release asset and goes live with the
+# publish).
 #
 # ONE-TIME SETUP (see docs/RELEASE_SPARKLE.md for the full walkthrough):
 #   1. Secret SPARKLE_ED_PRIVATE_KEY = base64 of the Ed25519 seed
 #      (~/.weft-sparkle/seed.b64; the private key NEVER enters the repo).
 #   2. GitHub Pages enabled for the repo (gh-pages branch) so
 #      https://chaojimaimi.github.io/weft/appcast.xml resolves.
-#   3. `permissions: contents: write` (below) covers the gh-pages push and
-#      the draft release creation.
+#   3. sign-publish's job-level `permissions: contents: write` covers the
+#      gh-pages push and the draft release creation.
 #
 # The tag-built DMG is the byte stream every user auto-updates to — the
-# quality gates below MUST stay aligned with release.yml's (fmt/test/clippy/
-# architecture_gate); ci.yml only covers main/PR, so without this gate a tag
-# push ships untested bytes.
+# quality gates in `build` MUST stay aligned with release.yml's (fmt/test/
+# clippy/architecture_gate); ci.yml only covers main/PR, so without this gate
+# a tag push ships untested bytes.
 
 name: Sparkle Release
 
@@ -27,9 +36,23 @@ on:
   push:
     tags:
       - "v*.*.*"
+  # v1.20.24 (audit P2-14b): rehearsal lane. ALWAYS non-publishing — the
+  # sign-publish job stops after signing/appcast-item/checksum; the gh-pages
+  # push and the GitHub Release are gated on `github.event_name == 'push'`.
+  # `tag` must be an existing tag whose workspace version equals the tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing vX.Y.Z tag to rehearse with (build + sign only; never publishes)"
+        required: true
+        type: string
 
-permissions:
-  contents: write
+# v1.20.24 (audit P2-14b): NO workflow-level permissions. `build` runs all
+# third-party build code with a read-only token that is never persisted;
+# the Sparkle key and contents:write exist only in `sign-publish`, which
+# never runs cargo. The signed DMG, SHA256SUMS and the release asset are the
+# SAME downloaded artifact inside sign-publish. Enforced by
+# scripts/ci_permissions_check.py in ci.yml.
 
 env:
   APP_NAME: Weft
@@ -43,19 +66,27 @@ env:
   FEED_URL_BASE: "https://chaojimaimi.github.io/weft"
 
 jobs:
-  sparkle-release:
-    name: Build, sign, publish (Sparkle)
+  build:
+    name: Build + quality gates (no secrets, read-only)
     runs-on: macos-15
     timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
 
       - name: Validate release version contract
         id: release
         env:
-          REQUESTED_VERSION: ${{ github.ref_name }}
+          REQUESTED_VERSION: ${{ inputs.tag || github.ref_name }}
         run: |
           requested="${REQUESTED_VERSION#v}"
           workspace=$(awk '
@@ -100,16 +131,6 @@ jobs:
           cargo clippy --workspace --all-targets --all-features -- -D warnings
           ./scripts/architecture_gate.sh
 
-      - name: Download Sparkle tools (sha256-pinned)
-        run: |
-          curl --fail --location --retry 3 \
-            -o sparkle.tar.xz \
-            "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz"
-          echo "${SPARKLE_SHA256}  sparkle.tar.xz" | shasum -a 256 --check
-          mkdir sparkle-tools
-          tar -xJf sparkle.tar.xz -C sparkle-tools
-          test -x "sparkle-tools/bin/sign_update"
-
       - name: Build release binary
         run: cargo build --release
 
@@ -133,11 +154,52 @@ jobs:
           # Strict signature verification (deep-signed ad-hoc bundle).
           codesign --verify --deep --strict "${APP}"
 
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: weft-dmg
+          path: target/release/osx/Weft-${{ steps.release.outputs.version }}.dmg
+          if-no-files-found: error
+          retention-days: 3
+
+  sign-publish:
+    name: Sign + publish (secrets, write)
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      TAG: ${{ needs.build.outputs.tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Download Sparkle tools (sha256-pinned)
+        run: |
+          curl --fail --location --retry 3 \
+            -o sparkle.tar.xz \
+            "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz"
+          echo "${SPARKLE_SHA256}  sparkle.tar.xz" | shasum -a 256 --check
+          mkdir sparkle-tools
+          tar -xJf sparkle.tar.xz -C sparkle-tools
+          test -x "sparkle-tools/bin/sign_update"
+
+      - name: Download DMG artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: weft-dmg
+          path: target/release/osx
+
       - name: Sign DMG (EdDSA via sign_update)
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
-          VERSION="${{ steps.release.outputs.version }}"
           DMG="target/release/osx/Weft-${VERSION}.dmg"
           [[ -n "${SPARKLE_ED_PRIVATE_KEY}" ]] || { echo "FATAL: secret SPARKLE_ED_PRIVATE_KEY is not configured" >&2; exit 1; }
           # The secret is the base64 of the 32-byte Ed25519 seed — exactly the
@@ -151,8 +213,6 @@ jobs:
 
       - name: Generate appcast item
         run: |
-          VERSION="${{ steps.release.outputs.version }}"
-          TAG="${{ steps.release.outputs.tag }}"
           DMG="target/release/osx/Weft-${VERSION}.dmg"
           # The download URL points at the RELEASE ASSET (live once the draft
           # is published — D2); NOT gh-pages, which would grow forever.
@@ -166,14 +226,14 @@ jobs:
       # DMG lands on the draft release regardless; fixing appcast later is
       # enough because clients re-fetch the feed on every check.
       - name: Publish appcast to gh-pages
+        if: github.event_name == 'push'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${{ steps.release.outputs.version }}"
           REPO="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           rm -rf pages && mkdir pages
-          if git ls-remote --heads origin gh-pages | grep -q gh-pages; then
+          if git ls-remote --heads "${REPO}" gh-pages | grep -q gh-pages; then
             git clone --depth 1 --branch gh-pages "${REPO}" pages
           else
             echo "==> No gh-pages branch — bootstrapping (first-run path)"
@@ -230,7 +290,6 @@ jobs:
       - name: Create artifact checksums
         run: |
           cd target/release/osx
-          VERSION="${{ steps.release.outputs.version }}"
           shasum -a 256 "Weft-${VERSION}.dmg" > SHA256SUMS
           cat SHA256SUMS
 
@@ -241,11 +300,12 @@ jobs:
           # whose body IS the curated version summary (train discipline) —
           # strip the subject line and use it as the release body; the auto
           # compare link is still appended below it.
-          git log --format=%B -n 1 "${GITHUB_SHA}" | tail -n +2 | sed -e '/./,$!d' > release_notes_body.md
+          git log --format=%B -n 1 HEAD | tail -n +2 | sed -e '/./,$!d' > release_notes_body.md
           echo "--- release_notes_body.md ---"
           cat release_notes_body.md
 
       - name: Create GitHub Release (draft — publish manually, D2)
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6
         with:
           files: |
@@ -254,6 +314,6 @@ jobs:
           body_path: release_notes_body.md
           draft: true
           generate_release_notes: true
-          tag_name: ${{ steps.release.outputs.tag }}
+          tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
-          name: Weft ${{ steps.release.outputs.tag }}
+          name: Weft ${{ env.TAG }}

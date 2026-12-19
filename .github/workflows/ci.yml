@@ -18,9 +18,15 @@ jobs:
     # cold-cache target packaging/upload, and run 48956485829 was cancelled
     # at the old 20-minute cap with every check green. 45 gives 2x headroom.
     timeout-minutes: 45
+    # v1.20.24 (audit P2-14b): explicit least privilege — read-only token,
+    # never persisted into .git/config (scripts/ci_permissions_check.py).
+    permissions:
+      contents: read
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
         # v1.11.16: pin the channel instead of floating `stable`. New stable
@@ -93,9 +99,15 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4
+        with:
+          persist-credentials: false
 
       - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91
         with:
           tool: cargo-audit
+
+      # v1.20.24 (audit P2-14b): least-privilege gate over these workflow
+      # files — must pass before the advisory gate runs.
+      - run: python3 scripts/ci_permissions_check.py
 
       - run: cargo audit --deny warnings
