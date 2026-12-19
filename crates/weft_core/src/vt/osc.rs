@@ -145,6 +145,22 @@ pub struct OscNotifyText {
     pub body: String,
 }
 
+/// Strip every Unicode `Cc` control character (C0, C1, DEL) from a
+/// notification title/body, keeping `\n` and `\t` (real line structure a
+/// notification can render) but dropping `\r` and everything else —
+/// the payload ultimately becomes system-notification text, and raw
+/// control bytes have no business there (v1.20.24, audit P3 OSC 9/777).
+///
+/// Defense in depth: vte already drops C0 from the OSC string before
+/// `osc_dispatch`, so in production only DEL and UTF-8-encoded C1 can reach
+/// this point — the function still strips the full `Cc` range because the
+/// parser must not depend on one dependency version's dispatch filter.
+pub fn sanitize_notify_text(text: &str) -> String {
+    text.chars()
+        .filter(|&c| c == '\n' || c == '\t' || !c.is_control())
+        .collect()
+}
+
 /// Parse `OSC 9;message` / `OSC 777;notify;title;body` into a notification.
 ///
 /// - `9`: params[1..] re-joined with `;` (vte splits on `;`, so a message
@@ -153,8 +169,11 @@ pub struct OscNotifyText {
 ///   params[2], body is params[3..] re-joined with `;` (rxvt/wezterm
 ///   convention). Any other 777 subcommand → `None`.
 ///
-/// Non-UTF-8 input is lossy-converted; title/body are truncated at their
-/// char caps. Returns `None` for an empty message or a non-notify 777.
+/// Non-UTF-8 input is lossy-converted; control characters (`Cc`: C0, C1,
+/// DEL — keeping `\n`/`\t`) are stripped; title/body are then truncated at
+/// their char caps (strip BEFORE truncate, so the cap bounds what the user
+/// actually sees). Returns `None` for an empty message, a control-only
+/// message, or a non-notify 777.
 pub fn parse_osc_notify(params: &[&[u8]]) -> Option<OscNotifyText> {
     match params.first().copied() {
         Some(b"9") => {
@@ -163,6 +182,7 @@ pub fn parse_osc_notify(params: &[&[u8]]) -> Option<OscNotifyText> {
             }
             let body = join_params(params, 1);
             let body = String::from_utf8_lossy(&body).into_owned();
+            let body = sanitize_notify_text(&body);
             if body.is_empty() {
                 return None;
             }
@@ -181,9 +201,10 @@ pub fn parse_osc_notify(params: &[&[u8]]) -> Option<OscNotifyText> {
                 .unwrap_or_default();
             let body = join_params(params, 3);
             let body = String::from_utf8_lossy(&body).into_owned();
+            // Same strip-before-truncate contract as the OSC 9 arm.
             Some(OscNotifyText {
-                title: truncate_chars(title, NOTIFY_TITLE_MAX),
-                body: truncate_chars(body, NOTIFY_BODY_MAX),
+                title: truncate_chars(sanitize_notify_text(&title), NOTIFY_TITLE_MAX),
+                body: truncate_chars(sanitize_notify_text(&body), NOTIFY_BODY_MAX),
             })
         }
         _ => None,
@@ -343,6 +364,50 @@ mod tests {
     #[test]
     fn osc_notify_unknown_code_is_none() {
         assert!(parse_osc_notify(&p("100;x")).is_none());
+    }
+
+    // ── sanitize_notify_text (v1.20.24, audit P3 OSC 9/777) ─────────────
+
+    #[test]
+    fn sanitize_strips_c0_c1_and_del() {
+        // C0 (ESC/BEL/NUL/CR) and DEL are dropped; TAB and LF are kept (a
+        // notification body may carry line structure); C1 chars arrive as
+        // proper UTF-8 (U+009B CSI, U+0085 NEL).
+        let input = "a\u{1b}b\u{7}c\u{0}\rd\te\nf\u{9b}g\u{85}h\u{7f}i";
+        assert_eq!(sanitize_notify_text(input), "abcd\te\nfghi");
+        // Plain text (ASCII + CJK) passes through untouched.
+        assert_eq!(sanitize_notify_text("hello 你好"), "hello 你好");
+    }
+
+    #[test]
+    fn osc9_parse_strips_control_characters() {
+        // Synthetic raw-C0 params: vte would have dropped these before
+        // dispatch, but the parser is defense in depth, not a vte mirror.
+        let text = parse_osc_notify(&[b"9", b"a\x1bb\x07c"]).expect("notify text");
+        assert_eq!(text.body, "abc");
+        assert_eq!(text.title, "");
+        // A C1 char arrives as its UTF-8 byte pair and is stripped whole.
+        let text = parse_osc_notify(&[b"9", b"x\xc2\x9by"]).expect("notify text");
+        assert_eq!(text.body, "xy");
+    }
+
+    #[test]
+    fn osc777_parse_strips_controls_in_title_and_body() {
+        let text =
+            parse_osc_notify(&[b"777", b"notify", b"t\x07t", b"b\x01b"]).expect("notify text");
+        assert_eq!(text.title, "tt");
+        assert_eq!(text.body, "bb");
+    }
+
+    #[test]
+    fn osc_notify_control_only_body_is_none() {
+        // An OSC 9 body that is ONLY control characters sanitizes to empty —
+        // treated like the existing empty-message case: no notification.
+        assert!(parse_osc_notify(&[b"9", b"\x01\x07\x1b"]).is_none());
+        assert!(
+            parse_osc_notify(&[b"9", "\u{9b}".as_bytes()]).is_none(),
+            "C1-only body"
+        );
     }
 
     // ── OSC 9;4 progress (iTerm2 semantics) ────────────────────────────

@@ -2762,6 +2762,343 @@ fn osc4_bumps_palette_revision() {
     assert_eq!(t.palette_revision(), 2);
 }
 
+// v1.20.24 (audit P2-10b): `4;<idx>;?` answers the slot's CURRENT color in
+// the same `rgb:` form as OSC 10/11 — exact bytes pinned.
+#[test]
+fn osc4_query_answers_current_palette_color() {
+    let mut t = term();
+    let mut theme = *t.palette();
+    theme[1] = Color::rgb(0x12, 0x34, 0x56);
+    t.set_palette(theme);
+    t.process(b"\x1b]4;1;?\x07");
+    assert_eq!(t.take_response(), b"\x1b]4;1;rgb:12/34/56\x1b\\");
+}
+
+// A query after an OSC 4 set must answer the NEW color, not the theme seed.
+#[test]
+fn osc4_query_after_set_answers_new_color() {
+    let mut t = term();
+    t.process(b"\x1b]4;7;rgb:aa/bb/cc\x07");
+    t.process(b"\x1b]4;7;?\x07");
+    assert_eq!(t.take_response(), b"\x1b]4;7;rgb:aa/bb/cc\x1b\\");
+    assert_eq!(t.palette()[7], Color::rgb(0xaa, 0xbb, 0xcc));
+}
+
+// Every `idx;spec` pair in one OSC 4 sequence must apply (xterm walks all
+// pairs; we used to read only params[1]/[2]).
+#[test]
+fn osc4_multi_pair_sets_every_slot() {
+    let mut t = term();
+    t.process(b"\x1b]4;1;rgb:ff/00/00;2;rgb:00/ff/00;3;rgb:00/00/ff\x07");
+    assert_eq!(t.palette()[1], Color::rgb(0xff, 0x00, 0x00));
+    assert_eq!(t.palette()[2], Color::rgb(0x00, 0xff, 0x00));
+    assert_eq!(t.palette()[3], Color::rgb(0x00, 0x00, 0xff));
+}
+
+// A multi-pair sequence edits N slots but bumps the renderer-diffed revision
+// exactly ONCE — app invalidation must not scale with the pair count.
+#[test]
+fn osc4_multi_pair_bumps_revision_once() {
+    let mut t = term();
+    t.process(b"\x1b]4;1;rgb:ff/00/00;2;rgb:00/ff/00;3;rgb:00/00/ff;4;rgb:ff/ff/00\x07");
+    // Sanity: this really was a multi-pair sequence — all four slots applied.
+    assert_eq!(t.palette()[1], Color::rgb(0xff, 0x00, 0x00));
+    assert_eq!(t.palette()[2], Color::rgb(0x00, 0xff, 0x00));
+    assert_eq!(t.palette()[3], Color::rgb(0x00, 0x00, 0xff));
+    assert_eq!(t.palette()[4], Color::rgb(0xff, 0xff, 0x00));
+    assert_eq!(t.palette_revision(), 1, "four pairs, one bump");
+    // A follow-up sequence bumps again (per-OSC, not once ever).
+    t.process(b"\x1b]4;5;rgb:0f/0f/0f\x07");
+    assert_eq!(t.palette_revision(), 2);
+}
+
+// `4;<out-of-range>;?` stays silent: no reply bytes at all, no revision bump.
+#[test]
+fn osc4_query_for_out_of_range_index_is_silent() {
+    let mut t = term();
+    t.process(b"\x1b]4;300;?\x07");
+    assert_eq!(t.take_response(), b"", "out-of-range index must not answer");
+    t.process(b"\x1b]4;256;?\x07");
+    assert_eq!(t.take_response(), b"");
+    assert_eq!(t.palette_revision(), 0, "a silent query is not a write");
+}
+
+// vte caps OSC params at 16: feeding 8 pairs means the first 7 apply
+// completely, the 8th index arrives dangling (its spec was dropped by the
+// cap) and must be skipped without a panic.
+#[test]
+fn osc4_multi_pair_at_vte_param_cap() {
+    let mut t = term();
+    t.process(b"\x1b]4;0;rgb:01/01/01;1;rgb:02/02/02;2;rgb:03/03/03;3;rgb:04/04/04;4;rgb:05/05/05;5;rgb:06/06/06;6;rgb:07/07/07;7;rgb:08/08/08\x07");
+    for idx in 0..7usize {
+        let v = (idx + 1) as u8;
+        assert_eq!(
+            t.palette()[idx],
+            Color::rgb(v, v, v),
+            "slot {idx} must be set by pair {idx}"
+        );
+    }
+    assert_eq!(
+        t.palette()[7],
+        Color::standard_palette()[7],
+        "the dangling 8th index must not write"
+    );
+    assert_eq!(t.palette_revision(), 1, "one sequence, one bump");
+}
+
+// ── v1.20.24 (audit P2-11): OSC 104 — palette reset to the theme seed ──
+
+// Bare `104` resets the WHOLE table to what `set_palette` last injected —
+// not to the xterm standard palette.
+#[test]
+fn osc104_resets_whole_palette_to_theme_seed() {
+    let mut t = term();
+    let mut theme = *t.palette();
+    theme[1] = Color::rgb(0xAA, 0x00, 0x00);
+    t.set_palette(theme);
+    t.process(b"\x1b]4;1;rgb:ff/ff/00\x07");
+    assert_eq!(
+        t.palette()[1],
+        Color::rgb(0xff, 0xff, 0x00),
+        "OSC edit applied"
+    );
+    let before = t.palette_revision();
+    t.process(b"\x1b]104\x07");
+    assert_eq!(
+        t.palette()[1],
+        Color::rgb(0xAA, 0x00, 0x00),
+        "whole-table reset restores the theme seed"
+    );
+    assert_eq!(
+        t.palette()[5],
+        Color::standard_palette()[5],
+        "unthemed slots return to the constructor palette"
+    );
+    assert_eq!(t.palette_revision(), before + 1, "bare 104 bumps once");
+}
+
+// `104;<idx>` resets exactly the listed slots; unlisted OSC edits survive.
+#[test]
+fn osc104_resets_only_listed_slots() {
+    let mut t = term();
+    t.process(b"\x1b]4;1;rgb:ff/00/00;2;rgb:00/ff/00\x07");
+    t.process(b"\x1b]104;1\x07");
+    assert_eq!(
+        t.palette()[1],
+        Color::standard_palette()[1],
+        "listed slot reset to the seed"
+    );
+    assert_eq!(
+        t.palette()[2],
+        Color::rgb(0x00, 0xff, 0x00),
+        "unlisted slot keeps its OSC value"
+    );
+}
+
+// `104;1;2` — two bare indices (neither `?` nor a parseable spec follows
+// either) reset both slots.
+#[test]
+fn osc104_resets_two_listed_slots() {
+    let mut t = term();
+    t.process(b"\x1b]4;1;rgb:ff/00/00;2;rgb:00/ff/00\x07");
+    t.process(b"\x1b]104;1;2\x07");
+    assert_eq!(t.palette()[1], Color::standard_palette()[1]);
+    assert_eq!(t.palette()[2], Color::standard_palette()[2]);
+}
+
+// N slot resets in one sequence = ONE revision bump; bare whole-table 104
+// likewise bumps exactly once.
+#[test]
+fn osc104_bumps_palette_revision_once() {
+    let mut t = term();
+    t.process(b"\x1b]4;1;rgb:ff/00/00;2;rgb:00/ff/00;3;rgb:00/00/ff\x07");
+    assert_eq!(t.palette_revision(), 1, "sanity: the OSC 4 set bumped once");
+    t.process(b"\x1b]104;1;2;3\x07");
+    assert_eq!(t.palette_revision(), 2, "three resets, still one bump");
+    t.process(b"\x1b]104\x07");
+    assert_eq!(t.palette_revision(), 3, "bare 104, one bump");
+}
+
+// `104;<idx>;<spec>` is an OSC 4 set alias — it WRITES the slot and the
+// write counts: revision +1.
+#[test]
+fn osc104_slot_with_spec_sets_like_osc4() {
+    let mut t = term();
+    let before = t.palette_revision();
+    t.process(b"\x1b]104;1;rgb:12/34/56\x07");
+    assert_eq!(
+        t.palette()[1],
+        Color::rgb(0x12, 0x34, 0x56),
+        "set alias writes the slot"
+    );
+    assert_eq!(
+        t.palette_revision(),
+        before + 1,
+        "the set alias counts as one write"
+    );
+}
+
+// `104;<idx>;?` is a query — answered in OSC 4's reply format, writing
+// nothing (the slot keeps its value, no revision bump).
+#[test]
+fn osc104_slot_with_question_queries() {
+    let mut t = term();
+    t.process(b"\x1b]4;1;rgb:99/88/77\x07");
+    t.process(b"\x1b]104;1;?\x07");
+    assert_eq!(t.take_response(), b"\x1b]4;1;rgb:99/88/77\x1b\\");
+    assert_eq!(
+        t.palette()[1],
+        Color::rgb(0x99, 0x88, 0x77),
+        "the query must not reset the slot"
+    );
+    assert_eq!(
+        t.palette_revision(),
+        1,
+        "the set bumped once; the query added nothing"
+    );
+}
+
+// A malformed spec neither sets nor queries: its preceding index falls back
+// to a plain slot reset and the junk item itself is skipped. No panic.
+#[test]
+fn osc104_malformed_spec_resets_slot_and_skips_junk() {
+    let mut t = term();
+    t.process(b"\x1b]4;5;rgb:12/34/56\x07");
+    let before = t.palette_revision();
+    t.process(b"\x1b]104;5;rgb:zz/00/00\x07");
+    assert_eq!(
+        t.palette()[5],
+        Color::standard_palette()[5],
+        "slot 5 fell back to a seed reset"
+    );
+    assert_eq!(
+        t.palette_revision(),
+        before + 1,
+        "the reset counts as one write"
+    );
+}
+
+// Non-numbers, out-of-range indices and a dangling tail write nothing —
+// no panic, no revision bump from the junk itself.
+#[test]
+fn osc104_ignores_dangling_and_out_of_range_indices() {
+    let mut t = term();
+    for seq in [
+        b"\x1b]104;300\x07".as_slice(),
+        b"\x1b]104;abc\x07".as_slice(),
+    ] {
+        t.process(seq);
+        assert_eq!(t.palette_revision(), 0, "{seq:?} wrote nothing");
+    }
+    // `104;1;2;` — the trailing separator leaves a dangling empty index that
+    // must be skipped; slots 1 and 2 still reset.
+    t.process(b"\x1b]4;1;rgb:ff/00/00;2;rgb:00/ff/00\x07");
+    t.process(b"\x1b]104;1;2;\x07");
+    assert_eq!(t.palette()[1], Color::standard_palette()[1]);
+    assert_eq!(t.palette()[2], Color::standard_palette()[2]);
+    assert_eq!(t.palette_revision(), 2, "the OSC 4 set + the one 104 reset");
+}
+
+// The seed follows theme injection: after switching themes, OSC 104 restores
+// the NEW theme — and an OSC 4 override made before the reset is wiped by it.
+#[test]
+fn osc104_after_theme_switch_resets_to_new_theme() {
+    let mut t = term();
+    let mut theme_a = *t.palette();
+    theme_a[1] = Color::rgb(0x11, 0x00, 0x00);
+    t.set_palette(theme_a);
+    t.process(b"\x1b]4;1;rgb:ff/ff/ff\x07");
+    t.process(b"\x1b]104\x07");
+    assert_eq!(
+        t.palette()[1],
+        Color::rgb(0x11, 0x00, 0x00),
+        "restores theme A"
+    );
+
+    let mut theme_b = *t.palette();
+    theme_b[1] = Color::rgb(0x22, 0x00, 0x00);
+    t.set_palette(theme_b);
+    t.process(b"\x1b]4;1;rgb:ff/ff/ff\x07");
+    t.process(b"\x1b]104\x07");
+    assert_eq!(
+        t.palette()[1],
+        Color::rgb(0x22, 0x00, 0x00),
+        "restores the NEW theme B, not theme A"
+    );
+}
+
+// ── v1.20.24 (audit P2-11): OSC 110/111 — fg/bg reset to the theme seed ──
+
+// OSC 110 restores the theme-seed foreground. The value/seed pair can only
+// diverge via direct field writes (the public API never forks them — OSC 10
+// set requests are ignored), so the test manufactures the divergence by hand.
+#[test]
+fn osc110_restores_foreground_after_direct_divergence() {
+    let mut t = term();
+    let seed = t.foreground_seed;
+    t.foreground_color = Color::rgb(0xFE, 0xED, 0x01);
+    t.process(b"\x1b]110\x07");
+    assert_eq!(
+        t.foreground_color, seed,
+        "OSC 110 restores the seed foreground"
+    );
+    // The restored value is what OSC 10 now answers.
+    t.process(b"\x1b]10;?\x07");
+    assert_eq!(
+        t.take_response(),
+        format!(
+            "\x1b]10;rgb:{:02x}/{:02x}/{:02x}\x1b\\",
+            seed.r, seed.g, seed.b
+        )
+        .as_bytes()
+    );
+    // Parameters are ignored unconditionally — `110;?`, `110;`, `110;0` all
+    // reset the same way, and no reply is produced (queries belong to 10).
+    for seq in [
+        b"\x1b]110;?\x07".as_slice(),
+        b"\x1b]110;\x07".as_slice(),
+        b"\x1b]110;0\x07".as_slice(),
+    ] {
+        t.foreground_color = Color::rgb(1, 1, 1);
+        t.process(seq);
+        assert_eq!(t.foreground_color, seed, "{seq:?} must reset too");
+    }
+    assert_eq!(t.take_response(), b"", "OSC 110 never answers");
+}
+
+// OSC 111 — the background twin of OSC 110 (see above).
+#[test]
+fn osc111_restores_background_after_direct_divergence() {
+    let mut t = term();
+    let seed = t.background_seed;
+    t.background_color = Color::rgb(0x0B, 0xAD, 0xC0);
+    t.process(b"\x1b]111\x07");
+    assert_eq!(
+        t.background_color, seed,
+        "OSC 111 restores the seed background"
+    );
+    // The restored value is what OSC 11 now answers.
+    t.process(b"\x1b]11;?\x07");
+    assert_eq!(
+        t.take_response(),
+        format!(
+            "\x1b]11;rgb:{:02x}/{:02x}/{:02x}\x1b\\",
+            seed.r, seed.g, seed.b
+        )
+        .as_bytes()
+    );
+    for seq in [
+        b"\x1b]111;?\x07".as_slice(),
+        b"\x1b]111;\x07".as_slice(),
+        b"\x1b]111;0\x07".as_slice(),
+    ] {
+        t.background_color = Color::rgb(2, 2, 2);
+        t.process(seq);
+        assert_eq!(t.background_color, seed, "{seq:?} must reset too");
+    }
+    assert_eq!(t.take_response(), b"", "OSC 111 never answers");
+}
+
 #[test]
 fn osc_133_marker() {
     let mut t = term();
@@ -2779,6 +3116,36 @@ fn osc_133_end_with_exit_code() {
         t.shell_markers()[0],
         ShellMarker::CommandEnd { exit_code: 42 }
     );
+}
+
+// v1.20.24 (audit §3-14): pin every `133;D` exit-code branch in one matrix.
+// `i32::from_str` accepts signs; malformed or overflowing payloads fall back
+// to 0. Behavior is unchanged — this is a characterization net for the
+// documented trust model (see the comment at the `b"D"` arm).
+#[test]
+fn osc_133_end_exit_code_parsing_matrix() {
+    let cases: &[(&[u8], i32)] = &[
+        (b"\x1b]133;D;0\x07", 0),
+        (b"\x1b]133;D;42\x07", 42),
+        (b"\x1b]133;D;130\x07", 130),
+        (b"\x1b]133;D;-1\x07", -1),
+        (b"\x1b]133;D;+3\x07", 3),
+        (b"\x1b]133;D;abc\x07", 0),
+        (b"\x1b]133;D;\x07", 0),
+        (b"\x1b]133;D;99999999999\x07", 0),
+        (b"\x1b]133;D\x07", 0),
+    ];
+    for (seq, expected) in cases {
+        let mut t = term();
+        t.process(seq);
+        assert_eq!(
+            t.shell_markers(),
+            vec![ShellMarker::CommandEnd {
+                exit_code: *expected
+            }],
+            "{seq:?} must yield CommandEnd exit_code {expected}"
+        );
+    }
 }
 
 /// v1.10.7 regression: a screen-owned TUI session whose shell integration
@@ -3003,10 +3370,24 @@ fn da1_and_text_area_size_responses() {
     t.process(b"\x1b[18t"); // text-area size in chars
     let resp = t.take_response();
     let s = String::from_utf8_lossy(&resp);
+    // v1.20.24 (audit P2-9b): exact honest answer — VT220-class identity (62)
+    // plus only the attribute we implement (22 = ANSI color).
     assert!(
-        s.contains("\x1b[?62") && s.contains('c'),
-        "DA1 missing: {s}"
+        s.contains("\x1b[?62;22c"),
+        "DA1 must be exactly VT220-class + ANSI color: {s}"
     );
+    // Negative assertions: nothing between `?62` and the `c` terminator may
+    // claim an unimplemented attribute (1 DECCOLM, 2 printer, 4 Sixel,
+    // 6 DECSCA, 9 NRC, 15 technical charset).
+    let da1_start = s.find("\x1b[?62").expect("DA1 present");
+    let da1_end = da1_start + s[da1_start..].find('c').expect("DA1 terminated");
+    let da1 = &s[da1_start..=da1_end];
+    for banned in [";1;", ";2;", ";4;", ";6;", ";9;", ";15;"] {
+        assert!(
+            !da1.contains(banned),
+            "DA1 must not claim unimplemented attribute {banned}: {da1}"
+        );
+    }
     assert!(s.contains("\x1b[8;24;80t"), "size report missing: {s}");
 }
 
@@ -5083,6 +5464,26 @@ fn ui_events_drain_end_to_end_fixture() {
 
     // FIFO drain: second take is empty (the queue was mem::taken).
     assert!(t.take_ui_events().is_empty(), "drain is FIFO + destructive");
+}
+
+// v1.20.24 (audit P3 OSC 9/777): end to end, DEL (0x7F) and a UTF-8-encoded
+// C1 (U+009B) DO reach the notify parser — vte only drops C0 from an OSC
+// string before dispatch — so both must be stripped from the delivered body.
+// The sequence is ST-terminated because BEL (0x07) would end the OSC early.
+#[test]
+fn osc9_end_to_end_strips_del_and_utf8_c1() {
+    let mut t = Terminal::new(24, 80);
+    // A str literal (not a byte string) because U+007F and U+009B need the
+    // `\u{...}` escape form; UTF-8 encodes them on the way to the parser.
+    t.process("\x1b]9;ab\u{7f}cd\u{9b}ef\x1b\\".as_bytes());
+    assert_eq!(
+        t.take_ui_events(),
+        vec![crate::vt::UiEvent::RemoteNotify {
+            title: String::new(),
+            body: "abcdef".into(),
+        }],
+        "DEL and UTF-8 C1 must not reach the notification"
+    );
 }
 
 /// Unknown OSC codes and non-notify 777 subcommands produce no events.

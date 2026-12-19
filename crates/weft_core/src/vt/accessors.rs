@@ -24,43 +24,60 @@ impl Terminal {
         &mut self.grid
     }
 
-    /// The 256-color palette. Seeded from the theme, mutable by OSC 4 (OSC
-    /// 104 unsupported — never implemented; see backlog). The renderer
-    /// resolves `CellColor::Palette(i)` against this each frame, so theme
-    /// switches and OSC edits recolor the screen on the next draw.
+    /// The 256-color palette. Seeded from the theme via `set_palette`;
+    /// PTY-side OSC writes hit the field directly — OSC 4 sets one slot per
+    /// `idx;spec` pair and OSC 104 resets listed slots (or the whole table)
+    /// back to `palette_seed`. The renderer resolves `CellColor::Palette(i)`
+    /// against this each frame, so theme switches and OSC edits recolor the
+    /// screen on the next draw.
     #[inline]
     pub fn palette(&self) -> &[Color; 256] {
         &self.palette
     }
 
-    /// v1.20.15 B1: monotonic counter bumped on every successful OSC 4
-    /// palette-slot write. The renderer diffs this against its cached
-    /// snapshot to invalidate palette-resolving row caches. `set_palette`
-    /// (theme injection) does not bump it — theme switches invalidate
-    /// through their own hooks (`set_theme` → force_full_grid +
-    /// background generation bump).
+    /// v1.20.15 B1: monotonic counter bumped on every PTY-driven OSC palette
+    /// write — OSC 4 slot sets and OSC 104 resets, at most once per OSC
+    /// sequence (the single shared bump point lives in `actions_osc.rs`).
+    /// The renderer diffs this against its cached snapshot to invalidate
+    /// palette-resolving row caches. `set_palette` (theme injection) does
+    /// not bump it — theme switches invalidate through their own hooks
+    /// (`set_theme` → force_full_grid + background generation bump).
     #[inline]
     pub fn palette_revision(&self) -> u64 {
         self.palette_revision
     }
 
+    // Invariant (v1.20.24, audit P2-11): the three setters below ARE the
+    // theme-injection path — every app-side injection site (the config
+    // chokepoint plus the direct injects) goes through them, and each also
+    // mirrors the value into the matching `_seed`, the OSC 104/110/111 reset
+    // target. OSC-driven writes always hit the `palette` /
+    // `foreground_color` / `background_color` fields DIRECTLY and NEVER go
+    // through an accessor — that split is what keeps a seed equal to the
+    // injected theme while PTY output rewrites the live values.
+
     /// Reseed the whole palette (used on theme switch). Because cells store
     /// palette *indices*, this recolors every existing `Palette(i)` cell on
     /// the next render — OSC runtime overrides are discarded, matching
-    /// "switch theme = reset palette".
+    /// "switch theme = reset palette". Also refreshes `palette_seed`, the
+    /// OSC 104 reset target (a theme switch moves the reset baseline).
     pub fn set_palette(&mut self, palette: [Color; 256]) {
         self.palette = palette;
+        self.palette_seed = palette;
     }
 
     pub fn set_background_color(&mut self, color: Color) {
         self.background_color = color;
+        self.background_seed = color;
     }
 
     /// v1.20.17 (audit round 2): theme foreground, injected alongside the
     /// background at every theme application site and answered on OSC 10
-    /// queries (the OSC 11 background twin). Mirrors `set_background_color`.
+    /// queries (the OSC 11 background twin). Mirrors `set_background_color`
+    /// (including the seed sync for OSC 110).
     pub fn set_foreground_color(&mut self, color: Color) {
         self.foreground_color = color;
+        self.foreground_seed = color;
     }
 
     /// The theme foreground answered on OSC 10 queries (`OSC 10` / `OSC 10;?`).

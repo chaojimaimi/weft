@@ -266,8 +266,15 @@ impl Terminal {
             // ── Terminal queries (must respond, else TUIs degrade) ──
             // DA1 / primary device attributes (CSI c).
             'c' if intermediates.is_empty() => {
-                // VT220-class with ANSI color — a response any TUI accepts.
-                self.respond(b"\x1b[?62;1;2;4;6;9;15;22c");
+                // v1.20.24 (audit P2-9b): declare ONLY what is actually
+                // implemented — 22 = ANSI color (actions_sgr.rs). The old
+                // answer also advertised 1 (DECCOLM), 2 (printer), 4
+                // (Sixel), 6 (DECSCA), 9 (NRC) and 15 (technical charset),
+                // none of which exist in this build; honest capability
+                // reporting keeps probing programs from relying on phantom
+                // features. VT220-class identity (62) matches Ghostty's
+                // answer, and XTVERSION remains the identity probe.
+                self.respond(b"\x1b[?62;22c");
             }
             // DA2 / secondary device attributes (CSI > c).
             'c' if intermediates == b">" => {

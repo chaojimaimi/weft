@@ -115,9 +115,16 @@ pub struct Terminal {
     synchronized_frame_cleared_rows: usize,
     /// 256-color palette (indexed colors for SGR 38;5 / 48;5).
     palette: [Color; 256],
-    /// v1.20.15 B1: bumped on every successful OSC 4 palette-slot write.
-    /// The renderer's row-instance caches fold palette colors into baked
-    /// rows, so the app layer diffs this revision to flag
+    /// v1.20.24 (audit P2-11): the last injected theme palette — OSC 104's
+    /// reset target. Invariant: only `set_palette` (the theme-injection
+    /// accessor) writes it; OSC-driven writes go straight to `palette` and
+    /// never touch the seed. Kept across RIS together with `palette`.
+    palette_seed: [Color; 256],
+    /// v1.20.15 B1: bumped on every PTY-driven OSC palette write — OSC 4
+    /// slot sets and OSC 104 slot/table resets alike, at most once per OSC
+    /// sequence (the single shared bump point is `osc_palette_write_bump`
+    /// in actions_osc.rs). The renderer's row-instance caches fold palette
+    /// colors into baked rows, so the app layer diffs this revision to flag
     /// palette-referencing rows for rebuild (active path) or force a full
     /// rebuild (background-pane fingerprint chain). `set_palette` (theme
     /// injection) deliberately does NOT bump — theme switches clear caches
@@ -125,11 +132,17 @@ pub struct Terminal {
     palette_revision: u64,
     /// v1.10.12: Theme background, answered on OSC 11 queries.
     background_color: Color,
+    /// v1.20.24 (audit P2-11): the injected theme background — OSC 111's
+    /// reset target (same accessor-only invariant as `palette_seed`).
+    background_seed: Color,
     /// v1.20.17 (audit round 2): Theme foreground, answered on OSC 10 queries
     /// (the OSC 11 background twin). Injected by the app at every theme
     /// application site; RIS keeps it (same group as `background_color` —
     /// the terminal must not lose the theme because an app sent `ESC c`).
     foreground_color: Color,
+    /// v1.20.24 (audit P2-11): the injected theme foreground — OSC 110's
+    /// reset target (same accessor-only invariant as `palette_seed`).
+    foreground_seed: Color,
     /// Alternate screen buffer, swapped with `grid` for DEC 1049/47.
     alt_grid: Grid,
     /// Stashed primary cursor, restored on alt-screen exit (DEC 1049).
@@ -219,6 +232,9 @@ impl Terminal {
     /// Construct with a configured scrollback capacity (lines). The alternate
     /// screen always has zero scrollback.
     pub fn with_scrollback(rows: usize, cols: usize, scrollback_lines: usize) -> Self {
+        // v1.20.24 (audit P2-11): one binding shared by the palette and its
+        // OSC 104 seed so the pair starts identical by construction.
+        let default_palette = Color::standard_palette();
         Self {
             grid: Grid::with_scrollback(rows, cols, scrollback_lines),
             parser: vte::Parser::new(),
@@ -238,10 +254,13 @@ impl Terminal {
             cursor_style: CursorStyle::Block,
             synchronized_output_started: None,
             synchronized_frame_cleared_rows: 0,
-            palette: Color::standard_palette(),
+            palette: default_palette,
+            palette_seed: default_palette,
             palette_revision: 0,
             background_color: Color::DEFAULT_BG,
+            background_seed: Color::DEFAULT_BG,
             foreground_color: Color::DEFAULT_FG,
+            foreground_seed: Color::DEFAULT_FG,
             // Alt-screen apps manage their own scrolling and history.
             alt_grid: Grid::with_scrollback(rows, cols, 0),
             saved_cursor: None,

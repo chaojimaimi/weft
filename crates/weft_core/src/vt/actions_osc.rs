@@ -31,23 +31,56 @@ impl Terminal {
                 }
             }
             "4" => {
-                if params.len() >= 3 {
-                    if let Ok(idx) = std::str::from_utf8(params[1])
-                        .unwrap_or("")
-                        .parse::<usize>()
-                    {
-                        if idx < 256 {
-                            if let Some(color) = parse_x11_color(params[2]) {
-                                self.palette[idx] = color;
-                                // v1.20.15 B1: a PTY-driven palette edit
-                                // invalidates the renderer's palette-resolving
-                                // row caches (the app layer diffs this
-                                // revision); `set_palette` (theme injection)
-                                // does not bump — it has its own chain.
-                                self.palette_revision += 1;
-                            }
+                // OSC 4 — palette slot set/query, xterm's `idx;spec` pairs
+                // (v1.20.24, audit P2-10b). `spec == ?` answers the slot's
+                // current color; a parseable spec writes the slot. Walk ALL
+                // pairs (we used to read only params[1]/[2]); a trailing
+                // index without its spec (vte's 16-param cap leaves exactly
+                // one) is guarded off by the `i + 1 <` bound.
+                let mut wrote = false;
+                let mut i = 1;
+                while i + 1 < params.len() {
+                    wrote |= self.osc_color_pair(params[i], params[i + 1]);
+                    i += 2;
+                }
+                self.osc_palette_write_bump(wrote);
+            }
+            "104" => {
+                // OSC 104 — reset palette slots to the theme seed (xterm;
+                // v1.20.24, audit P2-11). Bare `104` resets the whole table;
+                // `104;<idx>...` resets listed slots; a slot followed by `?`
+                // queries and a slot followed by a parseable color spec is
+                // an OSC 4 set alias (`104;c;spec` ≡ `4;c;spec`). The
+                // disambiguation is unambiguous: a legal spec always starts
+                // with `#` or `rgb:`, so a pure-number item can only be an
+                // index. Anything unparseable (non-number, out-of-range,
+                // dangling tail, malformed spec like `rgb:zz/00/00`) is
+                // skipped — a malformed spec makes its preceding index fall
+                // back to a plain slot reset. Any actual write — reset or
+                // set — bumps `palette_revision` at most once per sequence.
+                if params.len() == 1 {
+                    self.palette = self.palette_seed;
+                    self.osc_palette_write_bump(true);
+                } else {
+                    let mut wrote = false;
+                    let mut i = 1;
+                    while i < params.len() {
+                        let idx_ok = osc_slot_index(params[i]).is_some();
+                        let next = params.get(i + 1).copied();
+                        let next_is_query_or_spec =
+                            next.is_some_and(|s| s == b"?" || parse_x11_color(s).is_some());
+                        if idx_ok && next_is_query_or_spec {
+                            wrote |= self.osc_color_pair(params[i], next.unwrap());
+                            i += 2;
+                        } else if let Some(idx) = osc_slot_index(params[i]) {
+                            self.palette[idx] = self.palette_seed[idx];
+                            wrote = true;
+                            i += 1;
+                        } else {
+                            i += 1; // junk / out-of-range / dangling — skip
                         }
                     }
+                    self.osc_palette_write_bump(wrote);
                 }
             }
             "11" => {
@@ -83,6 +116,18 @@ impl Terminal {
                     ];
                     self.respond(format!("\x1b]10;rgb:{r:02x}/{g:02x}/{b:02x}\x1b\\").as_bytes());
                 }
+            }
+            "110" => {
+                // v1.20.24 (audit P2-11): OSC 110 — reset the default
+                // foreground to the theme seed (xterm). Unconditional: 110
+                // carries no parameter semantics, so ANY parameters (`110;?`,
+                // `110;0`…) are ignored. No revision bump — fg/bg have no app
+                // consumer; they only feed the OSC 10/11 query answers.
+                self.foreground_color = self.foreground_seed;
+            }
+            "111" => {
+                // OSC 111 — the background twin of OSC 110 (see above).
+                self.background_color = self.background_seed;
             }
             "7" => {
                 if params.len() > 1 {
@@ -399,8 +444,21 @@ impl Terminal {
                             self.reset_primary_screen_synchronized_frame();
                             self.attrs = Default::default();
                             let exit_code = if params.len() > 2 {
+                                // v1.20.24 (audit §3-14): tolerance here only
+                                // shapes how a third-party integration's
+                                // malformed output lands (i32 accepts signs;
+                                // junk/overflow fall back to 0 — pinned by
+                                // osc_133_end_exit_code_parsing_matrix). The
+                                // real trust gate is `accepts_shell_marker`'s
+                                // tagged-first rule: our own integration emits
+                                // the `weft-shell` tag, and once a tagged
+                                // marker was seen, untagged ones are ignored.
+                                // A well-formed `D;0` is just as forgeable as
+                                // a malformed one, so the terminal does not
+                                // authenticate exit codes; persisted content
+                                // is redacted anyway (v1.20.14).
                                 std::str::from_utf8(params[2])
-                                    .ok() // 参数由自家 shell integration 产生，畸形时按 0 兜底
+                                    .ok()
                                     .and_then(|s| s.parse::<i32>().ok())
                                     .unwrap_or(0)
                             } else {
@@ -475,4 +533,56 @@ impl Terminal {
             }
         }
     }
+
+    /// Handle one `idx;spec` pair of OSC 4 (and OSC 104's set/query form).
+    /// Returns true when a palette slot was actually WRITTEN; `spec == b"?"`
+    /// answers the slot's current color (same `rgb:` reply shape as OSC
+    /// 10/11) and writes nothing. A malformed or out-of-range index, or an
+    /// unparseable spec, returns false.
+    fn osc_color_pair(&mut self, idx_param: &[u8], spec: &[u8]) -> bool {
+        let Some(idx) = osc_slot_index(idx_param) else {
+            return false;
+        };
+        if spec == b"?" {
+            let [r, g, b] = [
+                self.palette[idx].r,
+                self.palette[idx].g,
+                self.palette[idx].b,
+            ];
+            self.respond(format!("\x1b]4;{idx};rgb:{r:02x}/{g:02x}/{b:02x}\x1b\\").as_bytes());
+            return false;
+        }
+        match parse_x11_color(spec) {
+            Some(color) => {
+                self.palette[idx] = color;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// v1.20.24 (audit P2-10b): the SINGLE palette-revision bump point for
+    /// every PTY-driven OSC palette write — the OSC 4 arm and the OSC 104
+    /// arm both funnel their "did any slot actually change" result through
+    /// here, so one OSC sequence bumps at most once no matter how many
+    /// slots it touched. (`set_palette` — theme injection — never routes
+    /// through this path; it keeps its own invalidation chain. See the
+    /// `palette_revision` field doc in mod.rs.)
+    fn osc_palette_write_bump(&mut self, wrote_any: bool) {
+        if wrote_any {
+            // v1.20.15 B1: a PTY-driven palette edit invalidates the
+            // renderer's palette-resolving row caches (the app layer diffs
+            // this revision).
+            self.palette_revision += 1;
+        }
+    }
+}
+
+/// Parse one OSC 4/104 index parameter: a decimal slot number below 256.
+fn osc_slot_index(param: &[u8]) -> Option<usize> {
+    std::str::from_utf8(param)
+        .ok()?
+        .parse::<usize>()
+        .ok()
+        .filter(|&idx| idx < 256)
 }

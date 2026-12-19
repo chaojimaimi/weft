@@ -88,6 +88,42 @@ fn ris_keeps_foreground_color() {
     assert!(!t.focus_reporting(), "focus reporting resets with RIS");
 }
 
+// v1.20.24 (audit P2-11): the OSC 104/110/111 reset targets (theme seeds)
+// are "kept" state like the live colors themselves — RIS must not leave the
+// resets restoring a wiped seed. Observed through the resets after RIS.
+#[test]
+fn ris_keeps_color_seeds() {
+    let mut t = Terminal::new(24, 80);
+    let mut palette = *t.palette();
+    palette[1] = Color::rgb(0xAA, 0x11, 0x00);
+    t.set_palette(palette);
+    let fg = Color::rgb(0x0F, 0xF0, 0x0F);
+    let bg = Color::rgb(0xB0, 0x0B, 0x00);
+    t.set_foreground_color(fg);
+    t.set_background_color(bg);
+
+    t.process(b"\x1bc"); // RIS — live values AND seeds survive
+
+    // Palette seed: diverge slot 1 with an OSC 4 write, then OSC 104 must
+    // restore the injected theme, not the constructor palette.
+    t.process(b"\x1b]4;1;rgb:ff/ff/00\x07");
+    t.process(b"\x1b]104;1\x07");
+    assert_eq!(
+        t.palette()[1],
+        Color::rgb(0xAA, 0x11, 0x00),
+        "palette seed survives RIS"
+    );
+
+    // fg/bg seeds: the public API never forks value from seed, so diverge by
+    // direct field writes, then OSC 110/111 must restore the injected theme.
+    t.foreground_color = Color::rgb(1, 1, 1);
+    t.process(b"\x1b]110\x07");
+    assert_eq!(t.foreground_color, fg, "foreground seed survives RIS");
+    t.background_color = Color::rgb(2, 2, 2);
+    t.process(b"\x1b]111\x07");
+    assert_eq!(t.background_color, bg, "background seed survives RIS");
+}
+
 #[test]
 fn ris_keeps_injected_render_tiers() {
     let mut t = Terminal::new(24, 80);

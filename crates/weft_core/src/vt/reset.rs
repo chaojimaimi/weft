@@ -58,14 +58,20 @@ impl Terminal {
         let Self {
             // ── kept: session-owned state ──
             palette,
+            // v1.20.24 (audit P2-11): the OSC 104/110/111 reset targets travel
+            // with the live colors — palette/fg/bg survive RIS, so the resets
+            // must keep restoring the SURVIVING theme, not a wiped seed.
+            palette_seed,
             // v1.20.15 B1: travels with `palette` — it is that palette's
             // edit history, and the fresh grid's all-dirty rows make the
             // app-side snapshot resync moot either way.
             palette_revision,
             background_color,
+            background_seed,
             // v1.20.17 (audit round 2): the OSC 10 twin of `background_color`
             // — RIS must not strip the theme because an app sent `ESC c`.
             foreground_color,
+            foreground_seed,
             block_tracker: mut tracker,
             editor,
             cwd,
@@ -124,9 +130,12 @@ impl Terminal {
         let cursor_position = self.grid.scrollback.position() + self.grid.cursor.row as u64;
         tracker.on_terminal_reset(cursor_position);
         self.palette = palette;
+        self.palette_seed = palette_seed;
         self.palette_revision = palette_revision;
         self.background_color = background_color;
+        self.background_seed = background_seed;
         self.foreground_color = foreground_color;
+        self.foreground_seed = foreground_seed;
         self.block_tracker = tracker;
         self.editor = editor;
         self.cwd = cwd;
