@@ -304,11 +304,6 @@ impl Terminal {
         term
     }
 
-    /// Toggle the OSC accumulation guard at runtime (tests / rollback path).
-    pub fn set_osc_guard(&mut self, enabled: bool) {
-        self.osc_guard_enabled = enabled;
-    }
-
     /// v1.11.2 X4 (PLAN_v1112 §1.2): configure this terminal's block-history
     /// retention cap (`[blocks] retained_limit`). `0` disables retention.
     pub fn set_blocks_retained_limit(&mut self, limit: usize) {

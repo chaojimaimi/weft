@@ -114,10 +114,6 @@ impl Row {
         self.cells.is_empty()
     }
 
-    pub fn is_dirty(&self) -> bool {
-        self.dirty_occ > 0
-    }
-
     pub fn clear_dirty(&mut self) {
         self.dirty_occ = 0;
     }

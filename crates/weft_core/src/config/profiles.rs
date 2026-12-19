@@ -21,8 +21,8 @@ use bitflags::bitflags;
 use serde::Deserialize;
 
 use super::{
-    Action, AiConfig, BlocksConfig, CompatConfig, EditorConfig, FontConfig, KeyBindings,
-    LogoConfig, PasteConfig, ScrollbackConfig, ThemeConfig, WindowConfig,
+    Action, BlocksConfig, CompatConfig, EditorConfig, FontConfig, LogoConfig, PasteConfig,
+    ScrollbackConfig, ThemeConfig, WindowConfig,
 };
 
 // ── ProfileConfig ──────────────────────────────────────────────────────
@@ -323,29 +323,6 @@ impl super::Config {
             }
         }
         Ok((effective, diagnostics))
-    }
-
-    /// Recompute keybindings from the raw overrides. Cheap; called after
-    /// `resolve_active_profile` so the effective keybindings reflect the
-    /// active profile's `[keybindings]` section.
-    pub fn resolved_keybindings(&self) -> KeyBindings {
-        KeyBindings::from_overrides(&self.keybindings)
-    }
-
-    /// `true` when `ai` is at its default (no provider, no key, no model).
-    /// Used by save logic to decide whether to drop the `[ai]` section.
-    /// Exposed here as a method so profile code can reuse the check without
-    /// duplicating the field list.
-    pub fn ai_is_default(&self) -> bool {
-        let default = AiConfig::default();
-        self.ai.provider == default.provider
-            && self.ai.api_key == default.api_key
-            && self.ai.base_url == default.base_url
-            && self.ai.model == default.model
-            && self.ai.max_tokens == default.max_tokens
-            && self.ai.timeout_secs == default.timeout_secs
-            && self.ai.enable_error_diagnosis == default.enable_error_diagnosis
-            && self.ai.enable_command_generation == default.enable_command_generation
     }
 }
 

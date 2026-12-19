@@ -247,13 +247,6 @@ impl RowExtras {
         }
     }
 
-    /// v1.6.1: Clear only the hyperlink on column `col`, preserving the
-    /// grapheme if present. Called when OSC 8 close is followed by more
-    /// print at the same cell (rare — usually OSC 8 close moves the cursor).
-    pub fn clear_hyperlink(&mut self, col: usize) {
-        self.set_hyperlink(col, None);
-    }
-
     /// Drop every entry — called when the whole row is cleared.
     pub fn clear(&mut self) {
         self.cells.clear();

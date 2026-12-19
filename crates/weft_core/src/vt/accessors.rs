@@ -80,12 +80,6 @@ impl Terminal {
         self.foreground_seed = color;
     }
 
-    /// The theme foreground answered on OSC 10 queries (`OSC 10` / `OSC 10;?`).
-    #[inline]
-    pub fn foreground_color(&self) -> Color {
-        self.foreground_color
-    }
-
     #[inline]
     pub fn editor(&self) -> &Editor {
         &self.editor
