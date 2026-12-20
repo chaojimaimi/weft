@@ -27,21 +27,23 @@ impl Terminal {
     /// The 256-color palette. Seeded from the theme via `set_palette`;
     /// PTY-side OSC writes hit the field directly — OSC 4 sets one slot per
     /// `idx;spec` pair and OSC 104 resets listed slots (or the whole table)
-    /// back to `palette_seed`. The renderer resolves `CellColor::Palette(i)`
-    /// against this each frame, so theme switches and OSC edits recolor the
-    /// screen on the next draw.
+    /// back to `palette_seed` — and RIS restores the whole table the same
+    /// way. The renderer resolves `CellColor::Palette(i)` against this each
+    /// frame, so theme switches and OSC edits recolor the screen on the
+    /// next draw.
     #[inline]
     pub fn palette(&self) -> &[Color; 256] {
         &self.palette
     }
 
-    /// v1.20.15 B1: monotonic counter bumped on every PTY-driven OSC palette
-    /// write — OSC 4 slot sets and OSC 104 resets, at most once per OSC
-    /// sequence (the single shared bump point lives in `actions_osc.rs`).
-    /// The renderer diffs this against its cached snapshot to invalidate
-    /// palette-resolving row caches. `set_palette` (theme injection) does
-    /// not bump it — theme switches invalidate through their own hooks
-    /// (`set_theme` → force_full_grid + background generation bump).
+    /// v1.20.15 B1: monotonic counter bumped on every PTY-driven palette
+    /// write — OSC 4 slot sets, OSC 104 resets and the RIS restore-to-seed,
+    /// at most once per sequence (the single shared bump point lives in
+    /// `actions_osc.rs`). The renderer diffs this against its cached
+    /// snapshot to invalidate palette-resolving row caches. `set_palette`
+    /// (theme injection) does not bump it — theme switches invalidate
+    /// through their own hooks (`set_theme` → force_full_grid + background
+    /// generation bump).
     #[inline]
     pub fn palette_revision(&self) -> u64 {
         self.palette_revision
@@ -51,10 +53,10 @@ impl Terminal {
     // theme-injection path — every app-side injection site (the config
     // chokepoint plus the direct injects) goes through them, and each also
     // mirrors the value into the matching `_seed`, the OSC 104/110/111 reset
-    // target. OSC-driven writes always hit the `palette` /
-    // `foreground_color` / `background_color` fields DIRECTLY and NEVER go
-    // through an accessor — that split is what keeps a seed equal to the
-    // injected theme while PTY output rewrites the live values.
+    // target (and RIS's, for the palette). OSC-driven writes always hit the
+    // `palette` / `foreground_color` / `background_color` fields DIRECTLY
+    // and NEVER go through an accessor — that split is what keeps a seed
+    // equal to the injected theme while PTY output rewrites the live values.
 
     /// Reseed the whole palette (used on theme switch). Because cells store
     /// palette *indices*, this recolors every existing `Palette(i)` cell on

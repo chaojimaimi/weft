@@ -118,17 +118,18 @@ pub struct Terminal {
     /// v1.20.24 (audit P2-11): the last injected theme palette — OSC 104's
     /// reset target. Invariant: only `set_palette` (the theme-injection
     /// accessor) writes it; OSC-driven writes go straight to `palette` and
-    /// never touch the seed. Kept across RIS together with `palette`.
+    /// never touch the seed. Kept across RIS — and restored INTO `palette`
+    /// by RIS (a bare OSC 104 in effect).
     palette_seed: [Color; 256],
-    /// v1.20.15 B1: bumped on every PTY-driven OSC palette write — OSC 4
-    /// slot sets and OSC 104 slot/table resets alike, at most once per OSC
-    /// sequence (the single shared bump point is `osc_palette_write_bump`
-    /// in actions_osc.rs). The renderer's row-instance caches fold palette
-    /// colors into baked rows, so the app layer diffs this revision to flag
-    /// palette-referencing rows for rebuild (active path) or force a full
-    /// rebuild (background-pane fingerprint chain). `set_palette` (theme
-    /// injection) deliberately does NOT bump — theme switches clear caches
-    /// through their own hooks.
+    /// v1.20.15 B1: bumped on every PTY-driven palette write — OSC 4 slot
+    /// sets, OSC 104 slot/table resets and the RIS restore-to-seed alike, at
+    /// most once per sequence (the single shared bump point is
+    /// `osc_palette_write_bump` in actions_osc.rs). The renderer's
+    /// row-instance caches fold palette colors into baked rows, so the app
+    /// layer diffs this revision to flag palette-referencing rows for
+    /// rebuild (active path) or force a full rebuild (background-pane
+    /// fingerprint chain). `set_palette` (theme injection) deliberately does
+    /// NOT bump — theme switches clear caches through their own hooks.
     palette_revision: u64,
     /// v1.10.12: Theme background, answered on OSC 11 queries.
     background_color: Color,

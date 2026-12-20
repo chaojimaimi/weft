@@ -8,6 +8,8 @@
 //! terminal can influence and keeps what Weft owns or the host reported.
 //! `ris_resets_vt_state_like_a_fresh_terminal` is the behavior-unchanged
 //! guard for the reset half — it is green before AND after the fix.
+//! v1.20.25 narrows the "kept" half for one field: the palette TABLE is
+//! restored from its theme seed (as a bare OSC 104); the seed itself stays kept.
 
 use super::{Terminal, TuiRenderMode};
 use crate::block_id_sequence::BlockIdPool;
@@ -52,7 +54,7 @@ fn ris_keeps_injected_palette_and_background() {
     assert_eq!(
         t.palette()[7],
         Color::rgb(0xAB, 0xCD, 0xEF),
-        "palette survives RIS"
+        "the injected THEME palette survives RIS (it is the seed)"
     );
     t.process(b"\x1b]11;?\x07");
     assert!(
@@ -89,8 +91,8 @@ fn ris_keeps_foreground_color() {
 }
 
 // v1.20.24 (audit P2-11): the OSC 104/110/111 reset targets (theme seeds)
-// are "kept" state like the live colors themselves — RIS must not leave the
-// resets restoring a wiped seed. Observed through the resets after RIS.
+// are "kept" state — seeds survive; the palette table is restored FROM its
+// seed. Observed through the resets after RIS.
 #[test]
 fn ris_keeps_color_seeds() {
     let mut t = Terminal::new(24, 80);
@@ -102,7 +104,7 @@ fn ris_keeps_color_seeds() {
     t.set_foreground_color(fg);
     t.set_background_color(bg);
 
-    t.process(b"\x1bc"); // RIS — live values AND seeds survive
+    t.process(b"\x1bc"); // RIS — seeds survive; the palette table is restored FROM its seed
 
     // Palette seed: diverge slot 1 with an OSC 4 write, then OSC 104 must
     // restore the injected theme, not the constructor palette.
@@ -122,6 +124,129 @@ fn ris_keeps_color_seeds() {
     t.background_color = Color::rgb(2, 2, 2);
     t.process(b"\x1b]111\x07");
     assert_eq!(t.background_color, bg, "background seed survives RIS");
+}
+
+// v1.20.25 (audit ledger: "RIS vs OSC 4 palette semantics"). The palette
+// table is the only color state a program can change (Weft answers OSC 10/11
+// queries but implements no set), so RIS restores it to the theme seed — the
+// disposition of a bare OSC 104, which Ghostty's `fullReset` / `softReset`
+// also describe as xterm's rule.
+#[test]
+fn ris_restores_osc4_overrides_to_the_theme_seed() {
+    let mut t = Terminal::new(24, 80);
+    let mut theme = *t.palette();
+    theme[1] = Color::rgb(0xAA, 0x11, 0x00);
+    theme[200] = Color::rgb(0x12, 0x34, 0x56);
+    t.set_palette(theme);
+    t.process(b"\x1b]4;1;rgb:ff/00/ff\x07");
+    t.process(b"\x1b]4;200;rgb:00/ff/ff\x07");
+    assert_eq!(
+        t.palette()[1],
+        Color::rgb(0xFF, 0x00, 0xFF),
+        "fixture: override live"
+    );
+    assert_eq!(
+        t.palette()[200],
+        Color::rgb(0x00, 0xFF, 0xFF),
+        "fixture: override live"
+    );
+
+    t.process(b"\x1bc");
+
+    assert_eq!(
+        *t.palette(),
+        theme,
+        "RIS restores the whole table to the theme"
+    );
+    // The v1.20.24 OSC 4 query then answers the theme color again.
+    t.process(b"\x1b]4;1;?\x07");
+    assert!(
+        String::from_utf8_lossy(&t.take_response()).contains("rgb:aa/11/00"),
+        "an OSC 4 query after RIS reads the restored theme slot"
+    );
+}
+
+/// Two terminals, same theme, same OSC 4 edits: one takes a RIS, the other a
+/// bare OSC 104. Same table and same revision afterwards.
+#[test]
+fn ris_palette_effect_equals_a_bare_osc104() {
+    fn armed() -> Terminal {
+        let mut t = Terminal::new(24, 80);
+        let mut theme = *t.palette();
+        theme[1] = Color::rgb(0xAA, 0x11, 0x00);
+        theme[9] = Color::rgb(0x00, 0x11, 0xAA);
+        t.set_palette(theme);
+        t.process(b"\x1b]4;1;rgb:ff/00/ff\x07");
+        t.process(b"\x1b]4;9;rgb:00/ff/ff\x07");
+        t
+    }
+    let mut via_ris = armed();
+    let mut via_osc = armed();
+    assert_ne!(
+        *via_ris.palette(),
+        via_ris.palette_seed,
+        "fixture: overrides live"
+    );
+    assert_eq!(
+        via_ris.palette_revision(),
+        via_osc.palette_revision(),
+        "fixture: same start"
+    );
+
+    via_ris.process(b"\x1bc");
+    via_osc.process(b"\x1b]104\x07");
+
+    assert_eq!(via_ris.palette(), via_osc.palette(), "same table");
+    assert_eq!(
+        *via_ris.palette(),
+        via_ris.palette_seed,
+        "both equal the theme seed"
+    );
+    assert_eq!(
+        via_ris.palette_revision(),
+        via_osc.palette_revision(),
+        "same revision"
+    );
+}
+
+#[test]
+fn ris_bumps_the_palette_revision_once_per_reset() {
+    let mut t = Terminal::new(24, 80);
+    t.process(b"\x1b]4;1;rgb:ff/00/ff\x07");
+    assert_eq!(t.palette_revision(), 1, "fixture: one OSC 4 write");
+
+    t.process(b"\x1bc");
+    assert_eq!(t.palette_revision(), 2, "the restore is one palette write");
+
+    t.process(b"\x1bc");
+    assert_eq!(
+        t.palette_revision(),
+        3,
+        "unconditional, like a bare OSC 104: the table already equalled its seed"
+    );
+}
+
+#[test]
+fn ris_restores_to_the_current_theme_seed() {
+    let mut t = Terminal::new(24, 80);
+    let mut theme_a = *t.palette();
+    theme_a[1] = Color::rgb(0xAA, 0x11, 0x00);
+    t.set_palette(theme_a);
+    t.process(b"\x1b]4;1;rgb:ff/00/ff\x07");
+
+    // A theme switch moves the seed (and drops the override, v1.20.24).
+    let mut theme_b = theme_a;
+    theme_b[1] = Color::rgb(0x00, 0x22, 0x44);
+    t.set_palette(theme_b);
+    t.process(b"\x1b]4;1;rgb:ff/ff/00\x07");
+
+    t.process(b"\x1bc");
+
+    assert_eq!(
+        *t.palette(),
+        theme_b,
+        "RIS restores to the CURRENT theme, not a stale one"
+    );
 }
 
 #[test]

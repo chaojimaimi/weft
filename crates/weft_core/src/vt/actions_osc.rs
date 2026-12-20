@@ -59,8 +59,7 @@ impl Terminal {
                 // back to a plain slot reset. Any actual write — reset or
                 // set — bumps `palette_revision` at most once per sequence.
                 if params.len() == 1 {
-                    self.palette = self.palette_seed;
-                    self.osc_palette_write_bump(true);
+                    self.reset_palette_to_seed();
                 } else {
                     let mut wrote = false;
                     let mut i = 1;
@@ -561,13 +560,29 @@ impl Terminal {
         }
     }
 
+    /// v1.20.25: restore the whole palette table to the theme seed and bump
+    /// the revision once. The shared body of a bare OSC 104 and of RIS
+    /// (`Terminal::reset`) — which is what makes RIS's palette disposition
+    /// exactly "OSC 104 with no arguments", the xterm rule Ghostty's
+    /// `fullReset` / `softReset` describe. The default fg/bg are not touched
+    /// (Weft implements no OSC 10/11 set, so they are purely theme state).
+    /// The bump is unconditional, like its OSC 104 caller: the renderer's
+    /// caches key on the revision, never on whether the table happened to
+    /// equal its seed already.
+    pub(super) fn reset_palette_to_seed(&mut self) {
+        self.palette = self.palette_seed;
+        self.osc_palette_write_bump(true);
+    }
+
     /// v1.20.24 (audit P2-10b): the SINGLE palette-revision bump point for
-    /// every PTY-driven OSC palette write — the OSC 4 arm and the OSC 104
-    /// arm both funnel their "did any slot actually change" result through
-    /// here, so one OSC sequence bumps at most once no matter how many
-    /// slots it touched. (`set_palette` — theme injection — never routes
-    /// through this path; it keeps its own invalidation chain. See the
-    /// `palette_revision` field doc in mod.rs.)
+    /// every PTY-driven palette write — three write sources funnel through
+    /// here: the OSC 4 arm and the OSC 104 arm pass their "did any slot
+    /// actually change" result, and `reset_palette_to_seed` (the shared body
+    /// of a bare OSC 104 and of RIS) passes `true` — so one OSC sequence
+    /// bumps at most once no matter how many slots it touched.
+    /// (`set_palette` — theme injection — never routes through this path; it
+    /// keeps its own invalidation chain. See the `palette_revision` field
+    /// doc in mod.rs.)
     fn osc_palette_write_bump(&mut self, wrote_any: bool) {
         if wrote_any {
             // v1.20.15 B1: a PTY-driven palette edit invalidates the

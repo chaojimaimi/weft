@@ -13,6 +13,13 @@
 //! adding a field to `Terminal` fails to compile there (E0027) until its
 //! RIS disposition is chosen explicitly.
 //!
+//! v1.20.25: the palette table sits on both sides of that line — Weft owns
+//! the table (the theme is its seed), the program can override slots (OSC 4).
+//! RIS restores the table from the seed, exactly as a bare OSC 104 does
+//! (Ghostty `fullReset`; xterm per Ghostty's `softReset` notes). The default
+//! foreground/background stay: Weft answers OSC 10/11 queries but implements
+//! no set, so they are purely theme state.
+//!
 //! On the alternate screen the grids are swapped (`swap_alt`), so the
 //! replacement terminal's dimensions and scrollback capacity are read from
 //! the PRIMARY grid (`alt_grid` while alt is active), not `self.grid`. The
@@ -29,13 +36,14 @@ impl Terminal {
     /// **Reset** (by swapping in a fresh terminal): grids, parser,
     /// attributes, modes, cursor, saved cursor, hyperlink registry, kitty
     /// negotiation stacks, queued VT replies and UI events, synchronized
-    /// output, OSC/DCS collectors, the pre-exec staging window.
+    /// output, OSC/DCS collectors, the pre-exec staging window, and OSC 4
+    /// palette overrides (the table returns to the theme seed).
     ///
-    /// **Kept**: injected palette, background and foreground, render tiers
-    /// and feature switches, the configured scrollback capacity, the block
-    /// tracker (history and id allocator), the editor with its input history,
-    /// the host-reported cwd and git branch, and the monotonic alt-flip
-    /// counter.
+    /// **Kept**: injected background and foreground (and the palette SEED —
+    /// the table itself is restored from it), render tiers and feature
+    /// switches, the configured scrollback capacity, the block tracker
+    /// (history and id allocator), the editor with its input history, the
+    /// host-reported cwd and git branch, and the monotonic alt-flip counter.
     pub fn reset(&mut self) {
         // On the alternate screen the two grids are swapped (`swap_alt`): the
         // primary grid — the one with the scrollback — sits in `alt_grid`.
@@ -57,19 +65,21 @@ impl Terminal {
         self.grid.scrollback.resume_at(resume_at);
         let Self {
             // ── kept: session-owned state ──
-            palette,
-            // v1.20.24 (audit P2-11): the OSC 104/110/111 reset targets travel
-            // with the live colors — palette/fg/bg survive RIS, so the resets
-            // must keep restoring the SURVIVING theme, not a wiped seed.
+            // v1.20.24 (audit P2-11) / v1.20.25: the theme seed travels on. RIS
+            // rebuilds the live table FROM it (`reset_palette_to_seed`
+            // below), so OSC 104 after a reset still targets the surviving
+            // theme.
             palette_seed,
-            // v1.20.15 B1: travels with `palette` — it is that palette's
-            // edit history, and the fresh grid's all-dirty rows make the
-            // app-side snapshot resync moot either way.
+            // v1.20.15 B1: the table's edit history, kept across RIS.
+            // v1.20.25: the restore below adds one bump to it, exactly like
+            // a bare OSC 104.
             palette_revision,
             background_color,
             background_seed,
             // v1.20.17 (audit round 2): the OSC 10 twin of `background_color`
             // — RIS must not strip the theme because an app sent `ESC c`.
+            // v1.20.25: still kept — Weft implements no OSC 10/11 set, so the
+            // default fg/bg are purely theme state.
             foreground_color,
             foreground_seed,
             block_tracker: mut tracker,
@@ -92,6 +102,10 @@ impl Terminal {
             live_block_grid_render,
             mouse_suppress,
             // ── reset: dropped with the old terminal ──
+            // v1.20.25: OSC 4 overrides are program state, not theme state. The
+            // table is rebuilt from `palette_seed` below, as a bare OSC 104
+            // would (Ghostty `fullReset`; xterm per Ghostty's `softReset` notes).
+            palette: _,
             grid: _,
             alt_grid: _,
             parser: _,
@@ -129,9 +143,11 @@ impl Terminal {
         // domain continued from the replaced grid (so this equals `resume_at`).
         let cursor_position = self.grid.scrollback.position() + self.grid.cursor.row as u64;
         tracker.on_terminal_reset(cursor_position);
-        self.palette = palette;
         self.palette_seed = palette_seed;
         self.palette_revision = palette_revision;
+        // v1.20.25: AFTER the two assignments above — the restore reads the
+        // kept seed and bumps the kept revision.
+        self.reset_palette_to_seed();
         self.background_color = background_color;
         self.background_seed = background_seed;
         self.foreground_color = foreground_color;
