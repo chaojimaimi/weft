@@ -199,6 +199,25 @@ fn hold_expired_truth_table() {
     assert!(hold_expired(1_000, 1_100));
 }
 
+/// v1.20.26 hold-decision truth table. Literal milliseconds: pins the
+/// behavior, so drifting a constant or an arm re-lights it.
+#[test]
+fn carry_over_holds_truth_table() {
+    // Idle stream, plain tail: the echo contract — never held.
+    assert!(!carry_over_holds(true, false, false, 1_000, 1_000));
+    // Idle stream, erase awaiting its redraw: held (the v1.20.26 arm).
+    assert!(carry_over_holds(true, false, true, 1_000, 1_000));
+    // Active stream: held with or without an erase tail (T5').
+    assert!(carry_over_holds(true, true, false, 1_000, 1_000));
+    assert!(carry_over_holds(true, true, true, 1_000, 1_003));
+    // Any other stop closes the batch.
+    assert!(!carry_over_holds(false, false, true, 1_000, 1_000));
+    assert!(!carry_over_holds(false, true, true, 1_000, 1_000));
+    // Expired hold flushes regardless.
+    assert!(!carry_over_holds(true, false, true, 1_000, 1_004));
+    assert!(!carry_over_holds(true, true, true, 1_000, 1_100));
+}
+
 // ── T8 (PLAN_v11217 §3.4): flood byte-integrity regression ────────
 // Planned in PLAN_v1112 §7.2, first implemented here (fourth-round review
 // P1: no pre-existing fixture to reuse). NOT in CI (#[ignore], spawns real
@@ -364,6 +383,165 @@ async fn slow_stream_hold_preserves_all_bytes_in_order() {
     );
 }
 
+/// v1.20.26: the openclaw-updater tick shape on an IDLE stream — erase, a
+/// ~0.15 ms pause (long enough that the reader observes the erase alone; far
+/// inside the 4 ms hold), then the redraw; ticks 120 ms apart (past the
+/// 50 ms activity window). Every tick's erase and redraw must arrive in
+/// ONE `Output` batch, so the erased-not-redrawn state never reaches the
+/// parser. Before v1.20.26 the idle-first-batch rule flushed each erase
+/// alone (93–95% of real ticks).
+///
+/// The pause is a pure-builtin busy loop, NOT `sleep 0.002`: forking
+/// `/bin/sleep` costs 3–5 ms on macOS, so a sleep-based pause made the
+/// reader observe the redraw 5–8 ms after the erase — past the 4 ms hold —
+/// and the pair split EVERY tick (measured 2026-12-22). ~45 loop
+/// iterations ≈ 0.15 ms of in-process pause (measured ~3.3 µs/iteration) —
+/// the same order as the real spinner's 0.156 ms write gap (E1), leaving
+/// the reader's wake latency most of the 4 ms budget.
+///
+/// Disclosed discrimination limit: the pre-fix red relies on the reader
+/// waking inside the pause and observing the erase alone; a reader
+/// stalled past the pause would read erase + redraw together and pass
+/// without the fix (all five ticks merging is needed for a false green).
+/// Post-fix both interleavings are deterministically green.
+#[tokio::test]
+async fn idle_stream_erase_then_redraw_flushes_as_one_batch() {
+    let script = "stty raw -echo; i=0; while [ $i -lt 5 ]; do printf '\\033[1G\\033[J'; \
+                  n=0; while [ $n -lt 45 ]; do n=$((n+1)); done; printf \"frame $i\"; \
+                  sleep 0.12; i=$((i+1)); done";
+    let mut pty = Pty::spawn_with_args("/bin/sh", &["-c", script], (24, 80), &[], None, new_flag())
+        .expect("failed to spawn erase-redraw fixture");
+    let mut rx = pty.take_event_rx().expect("fresh Pty holds the receiver");
+
+    let mut batches: Vec<Vec<u8>> = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "erase-redraw fixture did not finish in time"
+        );
+        let event = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("recv stalled for 5s");
+        match event {
+            Some(PtyEvent::Output(data)) => batches.push(data),
+            Some(PtyEvent::Flush) => continue,
+            Some(PtyEvent::Exit(result)) => {
+                assert_eq!(result, Ok(0), "erase-redraw child must exit cleanly");
+                break;
+            }
+            None => panic!("PTY channel closed before Exit"),
+        }
+    }
+
+    // Assertion 1: the reassembled stream is exactly the five atomic ticks.
+    let expected: Vec<u8> = (0..5)
+        .flat_map(|i| {
+            let mut tick = b"\x1b[1G\x1b[J".to_vec();
+            tick.extend_from_slice(format!("frame {i}").as_bytes());
+            tick
+        })
+        .collect();
+    let mut joined: Vec<u8> = Vec::new();
+    for batch in &batches {
+        joined.extend_from_slice(batch);
+    }
+    assert_eq!(
+        joined, expected,
+        "every byte must arrive exactly once, in order"
+    );
+
+    // Assertion 2: each tick's erase shows up (five erase-bearing batches —
+    // nothing merged across ticks and nothing lost).
+    let erase_batches: Vec<&Vec<u8>> = batches
+        .iter()
+        .filter(|b| b.windows(3).any(|w| w == b"\x1b[J"))
+        .collect();
+    assert_eq!(
+        erase_batches.len(),
+        5,
+        "each tick's erase must appear in exactly one batch, got {batches:?}"
+    );
+
+    // Assertion 3: the i-th erase-bearing batch is the WHOLE tick i — the
+    // erase and its redraw parsed atomically (pre-fix it would be the bare
+    // `\x1b[1G\x1b[J`, the blank frame the painter blinked on).
+    for (i, &batch) in erase_batches.iter().enumerate() {
+        let mut tick = b"\x1b[1G\x1b[J".to_vec();
+        tick.extend_from_slice(format!("frame {i}").as_bytes());
+        assert_eq!(
+            batch, &tick,
+            "tick {i}: the erase and its redraw must land in ONE batch"
+        );
+    }
+}
+
+/// v1.20.26 safety net: an erase with NO redraw behind it must not strand
+/// in the hold — the 4 ms timer flushes it long before the child's next
+/// write. (A dead timer would only release it when `late` arrives 300 ms
+/// later: the two batches would land back-to-back.)
+///
+/// Disclosed discrimination limit: the measured gap is ~296 ms against a
+/// 150 ms threshold — a false red needs the test thread starved ≥146 ms
+/// between its two receives.
+#[tokio::test]
+async fn idle_stream_lone_erase_flushes_within_the_hold() {
+    let script = "stty raw -echo; printf '\\033[2J\\033[H'; sleep 0.3; printf 'late\\n'";
+    let mut pty = Pty::spawn_with_args("/bin/sh", &["-c", script], (24, 80), &[], None, new_flag())
+        .expect("failed to spawn lone-erase fixture");
+    let mut rx = pty.take_event_rx().expect("fresh Pty holds the receiver");
+
+    let mut erase_at: Option<std::time::Instant> = None;
+    let mut late_at: Option<std::time::Instant> = None;
+    let mut same_batch = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "lone-erase fixture did not finish in time"
+        );
+        let event = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("recv stalled for 5s");
+        match event {
+            Some(PtyEvent::Output(data)) => {
+                let has_erase = data.windows(4).any(|w| w == b"\x1b[2J");
+                let has_late = data.windows(5).any(|w| w == b"late\n");
+                if has_erase && erase_at.is_none() {
+                    erase_at = Some(std::time::Instant::now());
+                }
+                if has_late && late_at.is_none() {
+                    late_at = Some(std::time::Instant::now());
+                }
+                // One batch carrying both means the hold released the erase
+                // only when `late` arrived (the dead-timer shape).
+                if has_erase && has_late {
+                    same_batch = true;
+                }
+            }
+            Some(PtyEvent::Flush) => continue,
+            Some(PtyEvent::Exit(result)) => {
+                assert_eq!(result, Ok(0), "lone-erase child must exit cleanly");
+                break;
+            }
+            None => panic!("PTY channel closed before Exit"),
+        }
+    }
+
+    let erase_at = erase_at.expect("the erase batch must arrive");
+    let late_at = late_at.expect("the late batch must arrive");
+    assert!(
+        !same_batch,
+        "the lone erase must not ride the same batch as `late`"
+    );
+    let gap = late_at - erase_at;
+    assert!(
+        gap >= Duration::from_millis(150),
+        "the held erase must flush on the hold timer (~4 ms), not with `late` \
+         300 ms later: gap was {gap:?}"
+    );
+}
+
 // ── T8: wake-throttle decision table (moved from tests.rs) ───────
 
 // ── T8 (PLAN_v11217 §3.4): wake-throttle decision table ──────────
@@ -401,7 +579,7 @@ fn pty_wake_due_exit_bypasses_the_throttle() {
 // constants; fallback is field-by-field.
 
 use super::read_loop::{
-    read_tuning, resolve_tuning, ReadLoopTuning, HOLD_MAX_MS, READ_BATCH_TARGET,
+    carry_over_holds, read_tuning, resolve_tuning, ReadLoopTuning, HOLD_MAX_MS, READ_BATCH_TARGET,
     STREAM_ACTIVE_WINDOW_MS,
 };
 

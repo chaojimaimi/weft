@@ -15,7 +15,9 @@
 //!   WouldBlock boundary (with a [`HOLD_MAX_MS`] timer racing readiness in
 //!   a select-armed loop top, so a trickle can never strand the bytes), and
 //!   the batch count collapses from ~50k/s to hundreds/s. An idle stream's
-//!   first batch is never held — interactive echo is unchanged.
+//!   first batch is never held — unless (v1.20.26) it ends in an erase
+//!   whose redraw has not arrived yet (`read_tail`); interactive echo
+//!   (text, cursor-only, SGR, mode tails) is unchanged.
 //! - v1.13.6 T10 P2 (D3): the reader no longer wakes the UI — the wake
 //!   closure is gone and the `WakeThrottle` + `pty_wake_due` machinery was
 //!   handed to the weft_app parse worker (definitions stay in the parent,
@@ -29,6 +31,7 @@ use nix::sys::signal::{self, Signal};
 use nix::unistd::Pid;
 use tokio::sync::mpsc;
 
+use super::read_tail::tail_erase_without_redraw;
 use super::{monotonic_millis, PtyEvent};
 use crate::input::{MouseDisableScanner, MouseSuppressFlag};
 
@@ -58,7 +61,8 @@ pub(crate) const STREAM_ACTIVE_WINDOW_MS: u64 = 50;
 /// T5': how long a carried batch may wait for the next trickle before the
 /// hold timer flushes it — the echo-latency ceiling for an active stream
 /// (≤4 ms is invisible under an 8 ms vsync; an idle stream's first batch is
-/// never held at all).
+/// never held at all — unless (v1.20.26) it ends in an erase whose redraw
+/// has not arrived yet (`read_tail`)).
 pub(crate) const HOLD_MAX_MS: u64 = 4;
 
 /// T16a (PLAN_v11217 §3.11): the three audited constants above become
@@ -155,6 +159,24 @@ pub(crate) fn stream_active(last_data_ms: Option<u64>, now_ms: u64) -> bool {
 /// absolute, not per-append).
 pub(crate) fn hold_expired(first_byte_ms: u64, now_ms: u64) -> bool {
     now_ms.saturating_sub(first_byte_ms) >= read_tuning().hold_max_ms
+}
+
+/// T5' + v1.20.26 hold decision for one WouldBlock-truncated batch (pure:
+/// the truth table in `wake_and_batch_tests` pins it). The batch is carried
+/// into `pending` while the hold window is unexpired when EITHER the stream
+/// is active (T5': a flood's short writes merge) OR the batch ends in an
+/// erase no redraw has followed yet (v1.20.26: the redraw is read inside
+/// the window and the pair is parsed atomically — the painter never sees
+/// the erased-not-redrawn state). A batch that stopped for any other reason
+/// (soft target, EOF, error) always closes.
+pub(crate) fn carry_over_holds(
+    stopped_on_would_block: bool,
+    was_active: bool,
+    tail_erase: bool,
+    hold_first_ms: u64,
+    now_ms: u64,
+) -> bool {
+    stopped_on_would_block && (was_active || tail_erase) && !hold_expired(hold_first_ms, now_ms)
 }
 
 /// Why an aggregated read batch ended. `Eof` / `Error` are terminal: the
@@ -261,8 +283,9 @@ where
 /// tee stay per-read (so the suppression flag still flips the moment the
 /// bytes EXIST — on an active stream their forwarding to the consumer may
 /// now lag by ≤4 ms, which is the declared echo-latency ceiling). An idle
-/// stream's first batch is never held: the activity decision uses the
-/// pre-batch stamp.
+/// stream's first batch is never held — unless (v1.20.26) it ends in an
+/// erase whose redraw has not arrived yet (`read_tail`); the activity
+/// decision uses the pre-batch stamp.
 pub(super) async fn read_loop(
     fd: OwnedFd,
     child_pid: Pid,
@@ -499,19 +522,28 @@ pub(super) async fn read_loop(
         // stream active. The activity DECISION below uses the pre-batch
         // value on purpose — the first small batch after an idle period
         // must flush immediately ("an idle stream's first batch is never
-        // held"), so `was_active` is sampled before this batch refreshes
-        // the stamp.
+        // held" — unless (v1.20.26) it ends in an erase whose redraw has
+        // not arrived yet, see the hold gate below), so `was_active` is
+        // sampled before this batch refreshes the stamp.
         let now_ms = monotonic_millis();
         let was_active = stream_active(last_data_ms, now_ms);
         last_data_ms = Some(now_ms);
 
-        // Hold gate: ONLY a WouldBlock-truncated batch on an active stream
-        // with the hold window unexpired is carried over. A SoftTarget stop
-        // closes the batch; a terminal stop or an expired hold flushes.
+        // Hold gate: a WouldBlock-truncated batch closes on a soft target or
+        // a terminal stop; otherwise it is carried while the hold window is
+        // unexpired when the stream is active (T5') or — v1.20.26 — when the
+        // batch ends in an erase whose redraw has not arrived yet (an idle
+        // stream's first batch included; the tail scan only runs on that
+        // arm, so the flood path never pays for it).
         let hold_first_ms = pending.as_ref().map_or(now_ms, |(_, first)| *first);
-        let carry_over = matches!(stop, BatchStop::WouldBlock)
-            && was_active
-            && !hold_expired(hold_first_ms, now_ms);
+        let tail_erase = !was_active && tail_erase_without_redraw(&data);
+        let carry_over = carry_over_holds(
+            matches!(stop, BatchStop::WouldBlock),
+            was_active,
+            tail_erase,
+            hold_first_ms,
+            now_ms,
+        );
 
         if carry_over {
             // Review P1a: keep "any Output ≤ EVENT_CAP" a STRUCTURAL

@@ -636,6 +636,9 @@ const PTY_CHANNEL_CAP: usize = 32;
 // re-exports it.
 mod read_loop;
 mod read_loop_stats;
+// v1.20.26: the "erase still waiting for its redraw" tail predicate the
+// read loop's hold gate consults (`read_loop::carry_over_holds`).
+mod read_tail;
 pub use read_loop::EVENT_CAP;
 
 // The write half (v1.13.6 T10 P2, D4/D5): `pty/pty.rs` + `pty/writer.rs`
