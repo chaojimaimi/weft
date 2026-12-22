@@ -300,6 +300,9 @@ impl crate::renderer::MetalRenderer {
                         block_diagnose_state: &self.block_diagnose_state,
                         ai_configured: self.ai_configured,
                         tui_cursor,
+                        // Editor/prompt state has no live TUI row — nothing
+                        // to draw a caret bar on.
+                        tui_cursor_visible: false,
                         tui_preedit: None,
                         cursor_blink_on: false,
                         is_alt: terminal.is_alt_screen_active(),
@@ -356,6 +359,13 @@ impl crate::renderer::MetalRenderer {
                         // exact. Fallback to the formula + clamp when no
                         // snapshot has been taken yet.
                         tui_cursor,
+                        // v1.20.26: only the visible bar follows DECTCEM;
+                        // the anchor above and the IME caret area still
+                        // publish when the app hid the cursor (`?25l`).
+                        tui_cursor_visible: crate::terminal_geometry::tui_caret_visible(
+                            terminal.cursor_visible,
+                            tui_preedit.is_some(),
+                        ),
                         tui_preedit: tui_preedit.map(|p| (p.text, p.cursor)),
                         cursor_blink_on,
                         is_alt: terminal.is_alt_screen_active(),

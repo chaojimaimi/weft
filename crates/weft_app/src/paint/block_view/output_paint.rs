@@ -210,14 +210,19 @@ pub(super) fn paint_output_row(ctx: &mut RowPaintCtx<'_>, laid: &LaidRow<'_>, y:
             // Steady-on: blink timer only wakes for AtPrompt, so cursor_blink_on is stale.
             // v1.14.2 (A1): the drawn quad carries the row's hard bottom
             // clip; the IME anchor area above stays the logical caret rect.
-            crate::paint::block_view::clip::push_quad_clipped(
-                &mut *ctx.verts,
-                caret_quad,
-                ctx.bg_uv,
-                [0.0; 4],
-                ctx.accent,
-                ctx.clip_bottom,
-            );
+            // v1.20.26: the anchor above is published every frame (IME
+            // candidate placement); only the visible bar follows DECTCEM —
+            // hidden by the app (`?25l`) with no preedit active → no quad.
+            if ctx.tui_cursor_visible {
+                crate::paint::block_view::clip::push_quad_clipped(
+                    &mut *ctx.verts,
+                    caret_quad,
+                    ctx.bg_uv,
+                    [0.0; 4],
+                    ctx.accent,
+                    ctx.clip_bottom,
+                );
+            }
             if let Some((preedit, preedit_cursor)) = ctx.tui_preedit {
                 // v1.10.26 (FIX_IME_PREEDIT): the caret
                 // matched — the preedit was drawn on a

@@ -59,6 +59,10 @@ pub(crate) struct BlockViewPaintModel<'a> {
     /// (blinking bar) and IME preedit are drawn directly on the live block
     /// row. `None` for Editor-mode / non-TUI block views.
     pub(crate) tui_cursor: Option<(usize, usize)>,
+    /// v1.20.26: whether the TUI caret quad is drawn (DECTCEM + preedit
+    /// override, see `terminal_geometry::tui_caret_visible`). The anchor
+    /// (`tui_cursor`) and the IME caret area are still published when false.
+    pub(crate) tui_cursor_visible: bool,
     /// v1.10.26 (FIX_IME_PREEDIT): are we inside an alt-screen TUI this
     /// frame? The renderer suppresses the BlockView caret on alt-screen
     /// history peeks; carrying the flag into the B-path preedit diagnostic

@@ -133,6 +133,7 @@ fn s1_model<'a>(
         block_diagnose_state: diagnose,
         ai_configured: false,
         tui_cursor: None,
+        tui_cursor_visible: false,
         tui_preedit: None,
         cursor_blink_on: false,
         is_alt: false,
@@ -172,6 +173,7 @@ fn s2_model<'a>(
         block_diagnose_state: diagnose_state,
         ai_configured: false,
         tui_cursor: None,
+        tui_cursor_visible: false,
         tui_preedit: None,
         cursor_blink_on: false,
         is_alt: false,
@@ -219,6 +221,9 @@ fn s3_model<'a>(
         block_diagnose_state: diagnose_state,
         ai_configured: false,
         tui_cursor: Some((3, 2)),
+        // v1.20.26: true so the S3 golden bytes keep the caret quad (the
+        // fixture models a visible terminal cursor).
+        tui_cursor_visible: true,
         tui_preedit: Some(("ni'hao", Some((0, 2)))),
         cursor_blink_on: false,
         is_alt: false,
@@ -260,6 +265,7 @@ fn s4_model<'a>(
         block_diagnose_state: diagnose_state,
         ai_configured: false,
         tui_cursor: None,
+        tui_cursor_visible: false,
         tui_preedit: None,
         cursor_blink_on: false,
         is_alt: false,

@@ -240,9 +240,23 @@ pub fn grid_cursor_visible(
     normal || composing_override
 }
 
+/// v1.20.26: whether the BlockView TUI caret QUAD is drawn this frame. The
+/// anchor math (`block_view_tui_cursor`) is unchanged — only the visible
+/// bar follows the terminal: an app that hid the cursor (`CSI ?25l` —
+/// spinners, TUIs that draw their own) gets no Weft caret either. An active
+/// IME preedit forces the bar back on so the input position stays visible —
+/// the same direction as [`grid_cursor_visible`]'s composing override (the
+/// grid hides its cursor under a preedit; the BlockView preedit and the bar
+/// coexist, kept as-is on purpose).
+pub fn tui_caret_visible(terminal_visible: bool, preedit_active: bool) -> bool {
+    terminal_visible || preedit_active
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{grid_cursor_visible, grid_hit_origin_x, GridGeometry, PhysicalRect};
+    use super::{
+        grid_cursor_visible, grid_hit_origin_x, tui_caret_visible, GridGeometry, PhysicalRect,
+    };
     use weft_core::grid::CursorStyle;
 
     fn geometry() -> GridGeometry {
@@ -358,6 +372,20 @@ mod tests {
     fn app_owned_tui_preedit_suppresses_the_grid_cursor_until_cleared() {
         assert!(!grid_cursor_visible(CursorStyle::Bar, true, true, true));
         assert!(grid_cursor_visible(CursorStyle::Bar, true, true, false));
+    }
+
+    /// v1.20.26: the BlockView caret quad follows the terminal cursor
+    /// visibility, with the preedit override. DECTCEM off + no preedit →
+    /// no bar (spinners, self-drawing TUIs); every other combination draws.
+    #[test]
+    fn tui_caret_visible_truth_table() {
+        // Terminal cursor visible, no preedit: bar drawn.
+        assert!(tui_caret_visible(true, false));
+        // Hidden by the app (`?25l`), no preedit: NO bar.
+        assert!(!tui_caret_visible(false, false));
+        // Hidden, but IME preedit active: bar forced back on.
+        assert!(tui_caret_visible(false, true));
+        assert!(tui_caret_visible(true, true));
     }
 
     #[test]

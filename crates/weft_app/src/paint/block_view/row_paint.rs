@@ -91,6 +91,9 @@ pub(super) struct RowPaintCtx<'a> {
     pub(super) find_block_all:
         Option<&'a crate::paint::overlays::find_draw_state::BlockMatchBuckets>,
     pub(super) tui_cursor: Option<(usize, usize)>,
+    /// v1.20.26: gate for the visible caret quad (DECTCEM + preedit
+    /// override); the anchor and IME caret area are published regardless.
+    pub(super) tui_cursor_visible: bool,
     pub(super) tui_preedit: Option<(&'a str, Option<(usize, usize)>)>,
     pub(super) live_styled: &'a Option<Arc<StyledOutput>>,
     // Cache handles.

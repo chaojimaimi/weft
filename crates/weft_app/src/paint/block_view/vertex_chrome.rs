@@ -153,6 +153,9 @@ impl crate::renderer::MetalRenderer {
         find_block_highlight: Option<(u64, usize, bool, usize, usize)>,
         find_block_all: Option<&'m crate::paint::overlays::find_draw_state::BlockMatchBuckets>,
         tui_cursor: Option<(usize, usize)>,
+        // v1.20.26: whether the caret QUAD is drawn (DECTCEM + preedit
+        // override); the anchor and the IME caret area publish regardless.
+        tui_cursor_visible: bool,
         tui_preedit: Option<(&'m str, Option<(usize, usize)>)>,
         live_styled: &'m Option<Arc<StyledOutput>>,
         palette_fp: u64,
@@ -232,6 +235,7 @@ impl crate::renderer::MetalRenderer {
             spinner_phase,
             find_block_highlight,
             tui_cursor,
+            tui_cursor_visible,
             tui_preedit,
             live_styled,
             palette_fp,

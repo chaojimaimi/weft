@@ -167,6 +167,7 @@ fn active_pane_model<'a>(
         block_diagnose_state: diagnose,
         ai_configured: false,
         tui_cursor: None,
+        tui_cursor_visible: false,
         tui_preedit: None,
         cursor_blink_on: false,
         is_alt: terminal.is_alt_screen_active(),

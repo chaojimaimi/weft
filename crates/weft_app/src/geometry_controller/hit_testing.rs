@@ -382,6 +382,8 @@ impl App {
                 block_diagnose_state: &self.block_diagnose_state,
                 ai_configured: self.ai_state.is_configured(),
                 tui_cursor: None,
+                // Hit-test metrics never paint a caret bar (v1.20.26).
+                tui_cursor_visible: false,
                 tui_preedit: None,
                 cursor_blink_on: false,
                 is_alt: terminal.is_alt_screen_active(),

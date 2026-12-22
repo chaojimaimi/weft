@@ -151,6 +151,7 @@ impl MetalRenderer {
             block_diagnose_state,
             ai_configured: _,
             tui_cursor: _,
+            tui_cursor_visible: _,
             tui_preedit: _,
             cursor_blink_on: _,
             is_alt: _,

@@ -43,6 +43,7 @@ fn s5_model<'a>(
         block_diagnose_state: diagnose_state,
         ai_configured: false,
         tui_cursor: None,
+        tui_cursor_visible: false,
         tui_preedit: None,
         cursor_blink_on: false,
         is_alt: false,

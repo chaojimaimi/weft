@@ -43,6 +43,13 @@ pub(crate) use rows::sticky_cover_bottom;
 #[path = "block_view/b_path_tests.rs"]
 mod b_path_tests;
 
+// v1.20.26: the DECTCEM caret-visibility gate scene — own #[path] file
+// (b_path_tests / golden_underlines precedent; golden_tests.rs sits at the
+// module-size gate).
+#[cfg(test)]
+#[path = "block_view/tui_caret_visibility_tests.rs"]
+mod tui_caret_visibility_tests;
+
 impl MetalRenderer {
     pub(crate) fn build_block_view_vertices(
         &self,
@@ -73,6 +80,7 @@ impl MetalRenderer {
             block_diagnose_state,
             ai_configured,
             tui_cursor,
+            tui_cursor_visible,
             tui_preedit,
             cursor_blink_on: _,
             is_alt,
@@ -201,6 +209,7 @@ impl MetalRenderer {
             find_block_highlight,
             find_block_all,
             tui_cursor,
+            tui_cursor_visible,
             tui_preedit,
             &live_styled,
             palette_fp,

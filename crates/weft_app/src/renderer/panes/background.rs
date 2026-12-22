@@ -340,6 +340,7 @@ impl MetalRenderer {
                         block_diagnose_state: &std::collections::HashMap::new(),
                         ai_configured: false,
                         tui_cursor: None,
+                        tui_cursor_visible: false,
                         tui_preedit: None,
                         cursor_blink_on: false,
                         is_alt: pane.terminal.is_alt_screen_active(),
