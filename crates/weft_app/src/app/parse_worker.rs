@@ -421,6 +421,17 @@ mod tests {
             h.had_output.load(Ordering::Relaxed),
             "worker raises had_output"
         );
+        // The worker's exit tail sends PtyExited and THEN wakes (D2 order:
+        // the control event is queued before the wake — the rendezvous the
+        // teardown test below relies on). Receiving the event therefore
+        // says nothing about the wake yet: wait for the counter with a
+        // bounded poll instead of asserting the instant the event lands
+        // (v1.20.26: the instant assert raced the worker under full-suite
+        // load — 3/3 red on an unchanged tree, 3/3 green in isolation).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while *wakes.lock().unwrap() == 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         assert!(
             *wakes.lock().unwrap() >= 1,
             "Exit forces a wake even mid-throttle"
