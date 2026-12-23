@@ -75,7 +75,7 @@ pathfinder_geometry = "0.5"
 # shared model (Warp-verified route). Already in Cargo.lock as a transitive
 # dep; `FairMutex`'s FIFO fairness guarantees the waiting main thread wins
 # against a saturated parse worker (P2).
-parking_lot = { version = "0.12", features = ["arc_lock"] }
+parking_lot = { version = "0.13", features = ["arc_lock"] }
 bitflags = { version = "2", features = ["serde"] }
 thiserror = "2"
 tracing = "0.1"
